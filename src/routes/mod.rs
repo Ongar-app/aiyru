@@ -9,6 +9,10 @@ use crate::ui;
 use crate::processing;
 use crate::AppState;
 
+mod safe_url;
+
+const MAX_REDIRECTS: usize = 5;
+
 // GET / — HTML или JSON
 pub async fn root_handler(
     State(state): State<Arc<AppState>>,
@@ -96,27 +100,65 @@ pub async fn tunnel_handler(
         }
     };
 
-    // Прямое проксирование (пока без шифрования)
-    let client = reqwest::Client::new();
-    match client.get(&url).send().await {
-        Ok(response) => {
-            let status = response.status();
-            let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).cloned();
-            let content_length = response.headers().get(reqwest::header::CONTENT_LENGTH).cloned();
-
-            let mut builder = Response::builder().status(status);
-            if let Some(ct) = content_type {
-                builder = builder.header(reqwest::header::CONTENT_TYPE, ct);
+    // Ходим только на публичные адреса; каждый редирект проверяем заново.
+    let mut current = url;
+    let mut fetched = None;
+    for _ in 0..=MAX_REDIRECTS {
+        let (target, host, addr) = match safe_url::check(&current).await {
+            Ok(v) => v,
+            Err(reason) => {
+                tracing::warn!("tunnel: отклонена ссылка ({})", reason);
+                return StatusCode::FORBIDDEN.into_response();
             }
-            if let Some(cl) = content_length {
-                builder = builder.header(reqwest::header::CONTENT_LENGTH, cl);
-            }
-
-            match builder.body(axum::body::Body::from_stream(response.bytes_stream())) {
-                Ok(body) => body.into_response(),
-                Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        };
+        let client = match reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .resolve(&host, addr)
+            .connect_timeout(std::time::Duration::from_secs(15))
+            .build()
+        {
+            Ok(c) => c,
+            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        };
+        let resp = match client.get(target.clone()).send().await {
+            Ok(r) => r,
+            Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
+        };
+        if resp.status().is_redirection() {
+            let next = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|loc| target.join(loc).ok());
+            match next {
+                Some(n) => {
+                    current = n.to_string();
+                    continue;
+                }
+                None => return StatusCode::BAD_GATEWAY.into_response(),
             }
         }
+        fetched = Some(resp);
+        break;
+    }
+    let Some(response) = fetched else {
+        return StatusCode::BAD_GATEWAY.into_response();
+    };
+
+    let status = response.status();
+    let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).cloned();
+    let content_length = response.headers().get(reqwest::header::CONTENT_LENGTH).cloned();
+
+    let mut builder = Response::builder().status(status);
+    if let Some(ct) = content_type {
+        builder = builder.header(reqwest::header::CONTENT_TYPE, ct);
+    }
+    if let Some(cl) = content_length {
+        builder = builder.header(reqwest::header::CONTENT_LENGTH, cl);
+    }
+
+    match builder.body(axum::body::Body::from_stream(response.bytes_stream())) {
+        Ok(body) => body.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }
