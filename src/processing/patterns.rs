@@ -19,6 +19,15 @@ pub fn testers() -> HashMap<&'static str, Box<dyn Fn(&HashMap<String, String>) -
 
     map.insert("dailymotion", Box::new(|p| p.get("id").map_or(false, |v| v.len() <= 20)));
 
+    map.insert("loom", Box::new(|p| p.get("id").map_or(false, |v| v.len() <= 32)));
+    map.insert("newgrounds", Box::new(|p| {
+        p.get("id").map_or(false, |v| v.len() <= 12) || p.get("audioId").map_or(false, |v| v.len() <= 12)
+    }));
+    map.insert("ok", Box::new(|p| p.get("id").map_or(false, |v| v.len() <= 16)));
+    map.insert("pinterest", Box::new(|p| {
+        p.get("id").map_or(false, |v| v.len() <= 128) || p.get("shortLink").map_or(false, |v| v.len() <= 32)
+    }));
+
     map.insert("facebook", Box::new(|p| {
         p.get("id").map_or(false, |v| v.len() <= 20) || p.get("shortLink").map_or(false, |v| v.len() <= 20)
     }));

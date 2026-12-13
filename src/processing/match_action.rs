@@ -58,7 +58,7 @@ pub fn match_action(input: MatchActionInput) -> Value {
     let (response_type, params) = match action {
         "audio" => {
             // Сервисы без поддержки аудио
-            let audio_ignore = ["tumblr", "pinterest", "streamable", "snapchat", "twitch"];
+            let audio_ignore = ["tumblr", "streamable", "snapchat", "twitch"];
             if audio_ignore.contains(&host) {
                 return json!({
                     "status": "error",

@@ -1,5 +1,5 @@
 /// Сервисы, для которых уже есть рабочий код скачивания.
-const WORKING_SERVICES: &[&str] = &["bilibili", "bluesky", "dailymotion", "facebook", "instagram", "tiktok", "vk", "youtube"];
+const WORKING_SERVICES: &[&str] = &["bilibili", "bluesky", "dailymotion", "facebook", "instagram", "loom", "newgrounds", "ok", "pinterest", "tiktok", "vk", "youtube"];
 
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -261,7 +261,7 @@ const PAGE: &str = r#"<!DOCTYPE html>
         const KIND_LABEL = { video: 'Видео', photo: 'Фото', audio: 'Звук' };
 
         function isPhoto(filename) {
-            return /\.(jpe?g|png|webp|heic)$/i.test(filename);
+            return /\.(jpe?g|png|webp|heic|gif)$/i.test(filename);
         }
 
         function render(data, mode) {
@@ -318,6 +318,9 @@ const PAGE: &str = r#"<!DOCTYPE html>
 
             if (isPhoto(filename)) {
                 show('ok', 'Готово.<br>' + tunnelLink(urls[0], filename, 'Скачать фото'));
+            } else if (/\.mp3$/i.test(filename)) {
+                // Сервис отдал сразу музыку (mp3): склеивать нечего.
+                show('ok', 'Готово.<br>' + tunnelLink(urls[0], filename, 'Скачать звук'));
             } else if (mode === 'audio') {
                 const name = audioName(filename);
                 show('ok', 'Готово.<br>' + (FFMPEG ? jobButton({ audio: urls[0] }, name, 'Скачать звук') : tunnelLink(urls[0], name, 'Скачать звук')));

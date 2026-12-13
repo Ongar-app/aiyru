@@ -40,6 +40,37 @@ pub fn extract(url: &str) -> Option<ParsedUrl> {
         }
     } else if matches!(host, "dailymotion.com" | "dai.ly" | "geo.dailymotion.com") {
         extract_dailymotion(host, &parsed, &segments).map(|pm| ("dailymotion", pm))
+    } else if host == "loom.com" {
+        match segments.as_slice() {
+            ["share" | "embed", id, ..] => {
+                // В ссылке может быть название перед номером: берём последние 32 символа.
+                let id = if id.len() > 32 { &id[id.len() - 32..] } else { id };
+                (id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit())).then(|| ("loom", one("id", id)))
+            }
+            _ => None,
+        }
+    } else if host == "newgrounds.com" {
+        let digits = |s: &str| !s.is_empty() && s.len() <= 12 && s.chars().all(|c| c.is_ascii_digit());
+        match segments.as_slice() {
+            ["portal", "view", id, ..] if digits(id) => Some(("newgrounds", one("id", id))),
+            ["audio", "listen", id, ..] if digits(id) => Some(("newgrounds", one("audioId", id))),
+            _ => None,
+        }
+    } else if matches!(host, "ok.ru" | "m.ok.ru" | "odnoklassniki.ru") {
+        match segments.as_slice() {
+            ["video" | "videoembed", id, ..] if id.chars().all(|c| c.is_ascii_digit()) && !id.is_empty() => {
+                Some(("ok", one("id", id)))
+            }
+            _ => None,
+        }
+    } else if host == "pin.it" {
+        segments.first().filter(|s| is_code(s)).map(|s| ("pinterest", one("shortLink", s)))
+    } else if host.starts_with("pinterest.") || host.contains(".pinterest.") {
+        match segments.as_slice() {
+            ["pin", id, ..] if is_code(id) => Some(("pinterest", one("id", id))),
+            ["url_shortener", s, ..] if is_code(s) => Some(("pinterest", one("shortLink", s))),
+            _ => None,
+        }
     } else if is_facebook_host(host) {
         extract_facebook(host, &parsed, &segments).map(|pm| ("facebook", pm))
     } else if host == "instagram.com" || host == "ddinstagram.com" || host == "m.instagram.com" {
@@ -288,6 +319,20 @@ mod tests {
         assert_eq!(get("https://www.dailymotion.com/video/x8abcd1", "id"), ("dailymotion".into(), "x8abcd1".into()));
         assert_eq!(get("https://dai.ly/x8abcd1", "id").1, "x8abcd1");
         assert_eq!(get("https://www.dailymotion.com/embed/video/x8abcd1_title", "id").1, "x8abcd1");
+    }
+
+    #[test]
+    fn loom_newgrounds_ok_pinterest_links() {
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_eq!(get(&format!("https://www.loom.com/share/{}", id), "id"), ("loom".into(), id.into()));
+        assert_eq!(get(&format!("https://www.loom.com/share/my-title-{}?sid=1", id), "id").1, id);
+        assert_eq!(get("https://www.newgrounds.com/portal/view/123456", "id"), ("newgrounds".into(), "123456".into()));
+        assert_eq!(get("https://www.newgrounds.com/audio/listen/98765", "audioId").1, "98765");
+        assert_eq!(get("https://ok.ru/video/1234567890", "id"), ("ok".into(), "1234567890".into()));
+        assert_eq!(get("https://m.ok.ru/videoembed/12345", "id").1, "12345");
+        assert_eq!(get("https://www.pinterest.com/pin/123456789/", "id"), ("pinterest".into(), "123456789".into()));
+        assert_eq!(get("https://ru.pinterest.com/pin/title--123456789/", "id").1, "title--123456789");
+        assert_eq!(get("https://pin.it/AbCd12", "shortLink"), ("pinterest".into(), "AbCd12".into()));
     }
 
     #[test]

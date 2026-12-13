@@ -99,6 +99,23 @@ pub async fn process_request(
             pattern_match.get("id").map(|s| s.as_str()).unwrap_or(""),
             video_quality,
         ).await),
+        "loom" => Ok(services::loom::loom_handler(
+            pattern_match.get("id").map(|s| s.as_str()).unwrap_or(""),
+        ).await),
+        "newgrounds" => Ok(services::newgrounds::newgrounds_handler(
+            pattern_match.get("id").map(|s| s.as_str()),
+            pattern_match.get("audioId").map(|s| s.as_str()),
+            video_quality,
+        ).await),
+        "ok" => Ok(services::ok::ok_handler(
+            pattern_match.get("id").map(|s| s.as_str()).unwrap_or(""),
+            video_quality,
+        ).await),
+        "pinterest" => Ok(services::pinterest::pinterest_handler(
+            pattern_match.get("id").map(|s| s.as_str()),
+            pattern_match.get("shortLink").map(|s| s.as_str()),
+            is_audio_only,
+        ).await),
         "facebook" => Ok(services::facebook::facebook_handler(
             pattern_match.get("id").map(|s| s.as_str()),
             pattern_match.get("shareType").map(|s| s.as_str()),

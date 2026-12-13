@@ -225,3 +225,21 @@ mod hls_tests {
         assert_eq!(pick_hls(&v, "144", true).unwrap().height, 360);
     }
 }
+
+/// Случайный идентификатор вида XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX.
+pub fn random_uuid() -> String {
+    use rand::Rng;
+    let b: [u8; 16] = rand::thread_rng().gen();
+    let h: String = b.iter().map(|x| format!("{:02x}", x)).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+/// Раскодирует HTML-сущности, которые встречаются в атрибутах (&quot; &amp; и т.п.).
+pub fn html_unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&#34;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
