@@ -73,8 +73,17 @@ async fn main() {
         .with_state(state.clone());
 
     let addr = format!("{}:{}", config.listen_address, config.api_port);
-    tracing::info!("Запуск Aiyru API на {}", addr);
+    tracing::info!("Запуск Aiyru API на {} (сборка {})", addr, env!("AIYRU_COMMIT"));
 
-    let listener = tokio::net::TcpListener::bind(&addr).await.unwrap();
+    let listener = match tokio::net::TcpListener::bind(&addr).await {
+        Ok(l) => l,
+        Err(e) => {
+            tracing::error!(
+                "Не удалось занять адрес {}: {}. Скорее всего, Aiyru уже запущен в другом окне: закройте его и запустите снова.",
+                addr, e
+            );
+            std::process::exit(1);
+        }
+    };
     axum::serve(listener, app).await.unwrap();
 }
