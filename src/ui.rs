@@ -204,7 +204,12 @@ const PAGE: &str = r#"<!DOCTYPE html>
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(jobs[btn.dataset.job]),
                 });
-                const data = await res.json();
+                const raw = await res.text();
+                let data;
+                try { data = JSON.parse(raw); } catch (_) {
+                    console.error('merge/start:', res.status, raw);
+                    throw new Error('Сервер ответил ошибкой (' + res.status + '). Посмотрите окно Aiyru.');
+                }
                 if (!data.id) throw new Error(data.error || 'Не удалось начать.');
                 id = data.id;
             } catch (err) {
