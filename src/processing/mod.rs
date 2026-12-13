@@ -116,6 +116,30 @@ pub async fn process_request(
             pattern_match.get("shortLink").map(|s| s.as_str()),
             is_audio_only,
         ).await),
+        "reddit" => Ok(services::reddit::reddit_handler(
+            pattern_match.get("id").map(|s| s.as_str()),
+            pattern_match.get("sub").map(|s| s.as_str()),
+            pattern_match.get("shareId").map(|s| s.as_str()),
+            pattern_match.get("shortId").map(|s| s.as_str()),
+        ).await),
+        "rutube" => Ok(services::rutube::rutube_handler(
+            pattern_match.get("id").map(|s| s.as_str()),
+            pattern_match.get("key").map(|s| s.as_str()),
+            pattern_match.get("yappyId").map(|s| s.as_str()),
+            video_quality,
+        ).await),
+        "snapchat" => Ok(services::snapchat::snapchat_handler(
+            pattern_match.get("spotlightId").map(|s| s.as_str()),
+            pattern_match.get("username").map(|s| s.as_str()),
+            pattern_match.get("storyId").map(|s| s.as_str()),
+            pattern_match.get("shortLink").map(|s| s.as_str()),
+        ).await),
+        "soundcloud" => Ok(services::soundcloud::soundcloud_handler(
+            pattern_match.get("author").map(|s| s.as_str()),
+            pattern_match.get("song").map(|s| s.as_str()),
+            pattern_match.get("accessKey").map(|s| s.as_str()),
+            pattern_match.get("shortLink").map(|s| s.as_str()),
+        ).await),
         "facebook" => Ok(services::facebook::facebook_handler(
             pattern_match.get("id").map(|s| s.as_str()),
             pattern_match.get("shareType").map(|s| s.as_str()),
@@ -148,6 +172,7 @@ pub async fn process_request(
         Ok(r) => {
             let progressive = r.get("progressive").cloned().filter(|p| !p.is_null());
             let is_hls = r.get("isHLS").and_then(|v| v.as_bool()).unwrap_or(false);
+            let audio_only_service = r.get("isAudioOnly").and_then(|v| v.as_bool()).unwrap_or(false);
             let input = MatchActionInput {
                 r,
                 host: host.to_string(),
@@ -162,6 +187,12 @@ pub async fn process_request(
                 local_processing: local_processing.to_string(),
             };
             let mut out = match_action(input);
+            // Сервис отдаёт только звук (SoundCloud, музыка Newgrounds): страница покажет «Скачать звук».
+            if let (true, Some(obj)) = (audio_only_service, out.as_object_mut()) {
+                if obj.get("status").and_then(|s| s.as_str()) != Some("error") {
+                    obj.insert("audioOnly".into(), json!(true));
+                }
+            }
             if let (true, Some(obj)) = (is_hls, out.as_object_mut()) {
                 if obj.get("status").and_then(|s| s.as_str()) == Some("tunnel") {
                     obj.insert("hls".into(), json!(true));

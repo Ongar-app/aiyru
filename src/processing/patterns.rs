@@ -28,6 +28,24 @@ pub fn testers() -> HashMap<&'static str, Box<dyn Fn(&HashMap<String, String>) -
         p.get("id").map_or(false, |v| v.len() <= 128) || p.get("shortLink").map_or(false, |v| v.len() <= 32)
     }));
 
+    map.insert("reddit", Box::new(|p| {
+        p.get("id").map_or(false, |v| v.len() <= 12)
+            || p.get("shareId").map_or(false, |v| v.len() <= 16)
+            || p.get("shortId").map_or(false, |v| v.len() <= 16)
+    }));
+    map.insert("rutube", Box::new(|p| {
+        p.get("id").map_or(false, |v| v.len() == 32) || p.get("yappyId").map_or(false, |v| v.len() <= 64)
+    }));
+    map.insert("snapchat", Box::new(|p| {
+        p.get("spotlightId").map_or(false, |v| v.len() <= 128)
+            || p.get("username").map_or(false, |v| v.len() <= 32)
+            || p.get("shortLink").map_or(false, |v| v.len() <= 16)
+    }));
+    map.insert("soundcloud", Box::new(|p| {
+        (p.get("author").map_or(false, |v| v.len() <= 255) && p.get("song").map_or(false, |v| v.len() <= 255))
+            || p.get("shortLink").map_or(false, |v| v.len() <= 32)
+    }));
+
     map.insert("facebook", Box::new(|p| {
         p.get("id").map_or(false, |v| v.len() <= 20) || p.get("shortLink").map_or(false, |v| v.len() <= 20)
     }));

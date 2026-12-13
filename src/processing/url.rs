@@ -10,7 +10,8 @@ pub fn extract(url: &str) -> Option<ParsedUrl> {
     let url = url.trim().trim_end_matches('/');
 
     // YouTube: watch?v=ID
-    if let Some(id) = extract_youtube_id(url) {
+    let is_youtube = url.contains("youtube.com/") || url.contains("youtu.be/") || url.contains("youtube-nocookie.com/");
+    if let Some(id) = extract_youtube_id(url).filter(|_| is_youtube) {
         let mut pm = HashMap::new();
         pm.insert("id".to_string(), id);
         return Some(ParsedUrl {
@@ -71,6 +72,14 @@ pub fn extract(url: &str) -> Option<ParsedUrl> {
             ["url_shortener", s, ..] if is_code(s) => Some(("pinterest", one("shortLink", s))),
             _ => None,
         }
+    } else if host == "reddit.com" || host.ends_with(".reddit.com") || host == "redd.it" || host == "v.redd.it" {
+        extract_reddit(host, &segments).map(|pm| ("reddit", pm))
+    } else if host == "rutube.ru" || host == "m.rutube.ru" {
+        extract_rutube(&parsed, &segments).map(|pm| ("rutube", pm))
+    } else if host == "snapchat.com" || host.ends_with(".snapchat.com") {
+        extract_snapchat(host, &segments).map(|pm| ("snapchat", pm))
+    } else if matches!(host, "soundcloud.com" | "m.soundcloud.com" | "on.soundcloud.com") {
+        extract_soundcloud(host, &segments).map(|pm| ("soundcloud", pm))
     } else if is_facebook_host(host) {
         extract_facebook(host, &parsed, &segments).map(|pm| ("facebook", pm))
     } else if host == "instagram.com" || host == "ddinstagram.com" || host == "m.instagram.com" {
@@ -126,6 +135,91 @@ fn extract_dailymotion(host: &str, url: &reqwest::Url, seg: &[&str]) -> Option<H
     // Номер видео идёт до первого "_" (дальше может быть название).
     let id = id.split('_').next()?.to_string();
     (is_code(&id) && id.len() <= 20).then(|| one("id", &id))
+}
+
+fn extract_reddit(host: &str, seg: &[&str]) -> Option<HashMap<String, String>> {
+    let id_ok = |s: &str| !s.is_empty() && s.len() <= 12 && s.chars().all(|c| c.is_ascii_alphanumeric());
+    if host == "v.redd.it" {
+        return seg.first().filter(|s| id_ok(s)).map(|s| one("shortId", s));
+    }
+    if host == "redd.it" {
+        return seg.first().filter(|s| id_ok(s)).map(|s| one("id", s));
+    }
+    let with_sub = |sub: &str, id: &str| {
+        let mut pm = one("id", id);
+        pm.insert("sub".into(), sub.trim_start_matches("u_").to_string());
+        pm
+    };
+    match seg {
+        ["comments", id, ..] if id_ok(id) => Some(one("id", id)),
+        ["r", sub, "comments", id, ..] if id_ok(id) => Some(with_sub(sub, id)),
+        ["user" | "u", user, "comments", id, ..] if id_ok(id) => Some(with_sub(user, id)),
+        ["r", sub, "s", share, ..] if is_code(share) => {
+            let mut pm = one("shareId", share);
+            pm.insert("sub".into(), sub.to_string());
+            Some(pm)
+        }
+        ["video", id, ..] if id_ok(id) => Some(one("shortId", id)),
+        _ => None,
+    }
+}
+
+fn extract_rutube(url: &reqwest::Url, seg: &[&str]) -> Option<HashMap<String, String>> {
+    let hex = |s: &str| s.len() == 32 && s.chars().all(|c| c.is_ascii_hexdigit());
+    match seg {
+        ["video", "private", id, ..] if hex(id) => {
+            let mut pm = one("id", id);
+            if let Some((_, k)) = url.query_pairs().find(|(k, _)| k == "p") {
+                if is_code(&k) {
+                    pm.insert("key".into(), k.into_owned());
+                }
+            }
+            Some(pm)
+        }
+        ["video" | "shorts", id, ..] | ["play", "embed", id, ..] if hex(id) => Some(one("id", id)),
+        ["yappy", id, ..] if is_code(id) => Some(one("yappyId", id)),
+        _ => None,
+    }
+}
+
+fn extract_snapchat(host: &str, seg: &[&str]) -> Option<HashMap<String, String>> {
+    let user_ok = |s: &str| !s.is_empty() && s.len() <= 32 && s.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if host == "t.snapchat.com" {
+        return seg.first().filter(|s| is_code(s)).map(|s| one("shortLink", s));
+    }
+    let story = |user: &str, sid: Option<&&str>| {
+        let mut pm = one("username", user);
+        if let Some(s) = sid.filter(|s| is_code(s)) {
+            pm.insert("storyId".into(), s.to_string());
+        }
+        pm
+    };
+    match seg {
+        ["spotlight" | "o", id, ..] if is_code(id) => Some(one("spotlightId", id)),
+        ["add" | "u", user, rest @ ..] if user_ok(user) => Some(story(user, rest.first())),
+        ["t", short, ..] if is_code(short) => Some(one("shortLink", short)),
+        _ => None,
+    }
+}
+
+fn extract_soundcloud(host: &str, seg: &[&str]) -> Option<HashMap<String, String>> {
+    if host == "on.soundcloud.com" {
+        return seg.first().filter(|s| is_code(s)).map(|s| one("shortLink", s));
+    }
+    // Служебные разделы сайта, а не треки.
+    const RESERVED: &[&str] = &["discover", "you", "search", "stream", "charts", "upload", "settings", "pages", "messages", "notifications", "mobile", "tags"];
+    const NOT_TRACK: &[&str] = &["sets", "tracks", "likes", "reposts", "albums", "popular-tracks", "followers", "following", "comments"];
+    match seg {
+        [author, song, rest @ ..] if is_code(author) && is_code(song) && !RESERVED.contains(author) && !NOT_TRACK.contains(song) => {
+            let mut pm = one("author", author);
+            pm.insert("song".into(), song.to_string());
+            if let Some(k) = rest.first().and_then(|k| k.strip_prefix("s-")).filter(|k| is_code(k)) {
+                pm.insert("accessKey".into(), k.to_string());
+            }
+            Some(pm)
+        }
+        _ => None,
+    }
 }
 
 fn is_facebook_host(host: &str) -> bool {
@@ -333,6 +427,26 @@ mod tests {
         assert_eq!(get("https://www.pinterest.com/pin/123456789/", "id"), ("pinterest".into(), "123456789".into()));
         assert_eq!(get("https://ru.pinterest.com/pin/title--123456789/", "id").1, "title--123456789");
         assert_eq!(get("https://pin.it/AbCd12", "shortLink"), ("pinterest".into(), "AbCd12".into()));
+    }
+
+    #[test]
+    fn reddit_rutube_snapchat_soundcloud_links() {
+        let p = extract("https://www.reddit.com/r/Videos/comments/1abc2de/some_title/").unwrap();
+        assert_eq!((p.host.as_str(), p.pattern_match["id"].as_str(), p.pattern_match["sub"].as_str()), ("reddit", "1abc2de", "Videos"));
+        assert_eq!(get("https://old.reddit.com/comments/1abc2de", "id").1, "1abc2de");
+        assert_eq!(get("https://www.reddit.com/r/Videos/s/AbCdEf123", "shareId").1, "AbCdEf123");
+        assert_eq!(get("https://v.redd.it/abc123xyz", "shortId").1, "abc123xyz");
+        let id = "0123456789abcdef0123456789abcdef";
+        assert_eq!(get(&format!("https://rutube.ru/video/{}/", id), "id"), ("rutube".into(), id.into()));
+        assert_eq!(get(&format!("https://rutube.ru/video/private/{}/?p=KeY_1", id), "key").1, "KeY_1");
+        assert_eq!(get(&format!("https://rutube.ru/shorts/{}", id), "id").1, id);
+        assert_eq!(get("https://www.snapchat.com/spotlight/W7_EDlXWTBiXAEEniNoMPwAAYc", "spotlightId").1, "W7_EDlXWTBiXAEEniNoMPwAAYc");
+        assert_eq!(get("https://www.snapchat.com/add/some.user", "username"), ("snapchat".into(), "some.user".into()));
+        assert_eq!(get("https://t.snapchat.com/AbC123", "shortLink").1, "AbC123");
+        let p = extract("https://soundcloud.com/artist-name/track-name/s-AbC12").unwrap();
+        assert_eq!((p.pattern_match["author"].as_str(), p.pattern_match["song"].as_str(), p.pattern_match["accessKey"].as_str()), ("artist-name", "track-name", "AbC12"));
+        assert_eq!(get("https://on.soundcloud.com/AbCdE", "shortLink"), ("soundcloud".into(), "AbCdE".into()));
+        assert!(extract("https://soundcloud.com/artist-name/sets").is_none());
     }
 
     #[test]

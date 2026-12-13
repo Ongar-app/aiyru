@@ -1,5 +1,5 @@
 /// Сервисы, для которых уже есть рабочий код скачивания.
-const WORKING_SERVICES: &[&str] = &["bilibili", "bluesky", "dailymotion", "facebook", "instagram", "loom", "newgrounds", "ok", "pinterest", "tiktok", "vk", "youtube"];
+const WORKING_SERVICES: &[&str] = &["bilibili", "bluesky", "dailymotion", "facebook", "instagram", "loom", "newgrounds", "ok", "pinterest", "reddit", "rutube", "snapchat", "soundcloud", "tiktok", "vk", "youtube"];
 
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -144,6 +144,8 @@ const PAGE: &str = r#"<!DOCTYPE html>
             'error.api.fetch.fail': 'Сайт ответил не так, как ожидалось. Посмотрите окно, где запущен Aiyru: там написано, что именно он ответил.',
             'error.api.instagram.blocked': 'Instagram не отдал пост. Он может быть закрытым или 18+, или Instagram временно не пускает гостей. Попробуйте позже; подробности в окне, где запущен Aiyru.',
             'error.api.facebook.login': 'Facebook не показывает это видео без входа в аккаунт. Скорее всего, оно закрытое.',
+            'error.api.reddit.blocked': 'Reddit не пустил запрос (часто так бывает с гостями). Попробуйте позже или через другую сеть.',
+            'error.api.soundcloud.paid': 'Этот трек на SoundCloud платный: бесплатно доступен только отрывок.',
             'error.api.instagram.story': 'Истории Instagram без входа в аккаунт скачать нельзя.',
             'error.api.content.video.age': 'Видео с ограничением по возрасту, без входа в аккаунт его не скачать.',
             'error.api.content.video.region': 'Видео недоступно в вашей стране.',
@@ -270,6 +272,8 @@ const PAGE: &str = r#"<!DOCTYPE html>
                 show('error', esc(ERRORS[code] || ('Ошибка: ' + (code || 'неизвестная'))));
                 return;
             }
+
+            if (data.audioOnly) mode = 'audio';
 
             // В посте несколько файлов: по кнопке на каждый.
             if (data.status === 'picker' && Array.isArray(data.picker)) {
