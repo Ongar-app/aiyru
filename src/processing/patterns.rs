@@ -46,6 +46,12 @@ pub fn testers() -> HashMap<&'static str, Box<dyn Fn(&HashMap<String, String>) -
             || p.get("shortLink").map_or(false, |v| v.len() <= 32)
     }));
 
+    map.insert("streamable", Box::new(|p| p.get("id").map_or(false, |v| v.len() <= 12)));
+    map.insert("tumblr", Box::new(|p| p.get("id").map_or(false, |v| v.len() <= 24) && p.get("user").map_or(false, |v| v.len() <= 64)));
+    map.insert("twitch", Box::new(|p| p.get("clip").map_or(false, |v| v.len() <= 100)));
+    map.insert("twitter", Box::new(|p| p.get("id").map_or(false, |v| v.len() <= 20)));
+    map.insert("vimeo", Box::new(|p| p.get("id").map_or(false, |v| v.len() <= 12)));
+
     map.insert("facebook", Box::new(|p| {
         p.get("id").map_or(false, |v| v.len() <= 20) || p.get("shortLink").map_or(false, |v| v.len() <= 20)
     }));

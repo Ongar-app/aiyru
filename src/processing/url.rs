@@ -80,6 +80,24 @@ pub fn extract(url: &str) -> Option<ParsedUrl> {
         extract_snapchat(host, &segments).map(|pm| ("snapchat", pm))
     } else if matches!(host, "soundcloud.com" | "m.soundcloud.com" | "on.soundcloud.com") {
         extract_soundcloud(host, &segments).map(|pm| ("soundcloud", pm))
+    } else if host == "streamable.com" {
+        match segments.as_slice() {
+            ["o" | "e" | "s", id, ..] | [id] if is_code(id) && id.len() <= 12 => Some(("streamable", one("id", id))),
+            _ => None,
+        }
+    } else if host == "tumblr.com" || host.ends_with(".tumblr.com") {
+        extract_tumblr(host, &segments).map(|pm| ("tumblr", pm))
+    } else if host == "twitch.tv" || host.ends_with(".twitch.tv") {
+        let clip = match segments.as_slice() {
+            [slug] if host == "clips.twitch.tv" => Some(*slug),
+            [_, "clip", slug, ..] => Some(*slug),
+            _ => None,
+        };
+        clip.filter(|s| is_code(s) && s.len() <= 100).map(|s| ("twitch", one("clip", s)))
+    } else if matches!(host, "twitter.com" | "x.com" | "mobile.twitter.com" | "mobile.x.com" | "vxtwitter.com" | "fixvx.com" | "fxtwitter.com" | "fixupx.com") {
+        extract_twitter(&parsed, &segments).map(|pm| ("twitter", pm))
+    } else if host == "vimeo.com" || host == "player.vimeo.com" {
+        extract_vimeo(&segments).map(|pm| ("vimeo", pm))
     } else if is_facebook_host(host) {
         extract_facebook(host, &parsed, &segments).map(|pm| ("facebook", pm))
     } else if host == "instagram.com" || host == "ddinstagram.com" || host == "m.instagram.com" {
@@ -220,6 +238,61 @@ fn extract_soundcloud(host: &str, seg: &[&str]) -> Option<HashMap<String, String
         }
         _ => None,
     }
+}
+
+fn extract_tumblr(host: &str, seg: &[&str]) -> Option<HashMap<String, String>> {
+    let digits = |s: &str| !s.is_empty() && s.len() <= 24 && s.chars().all(|c| c.is_ascii_digit());
+    let pm = |blog: &str, id: &str| {
+        let mut m = one("id", id);
+        m.insert("user".into(), blog.to_string());
+        m
+    };
+    let sub = host.strip_suffix(".tumblr.com").filter(|s| *s != "www" && *s != "at" && !s.contains('.'));
+    match (sub, seg) {
+        (Some(blog), ["post", id, ..]) if digits(id) => Some(pm(blog, id)),
+        (None, ["blog", "view", blog, id, ..]) if digits(id) && is_code(blog) => Some(pm(blog, id)),
+        (None, [blog, id, ..]) if digits(id) && is_code(blog) => Some(pm(blog, id)),
+        _ => None,
+    }
+}
+
+fn extract_twitter(url: &reqwest::Url, seg: &[&str]) -> Option<HashMap<String, String>> {
+    let digits = |s: &str| !s.is_empty() && s.len() <= 20 && s.chars().all(|c| c.is_ascii_digit());
+    match seg {
+        [_, "status" | "statuses", id, rest @ ..] if digits(id) => {
+            let mut pm = one("id", id);
+            if let ["video" | "photo", n, ..] = rest {
+                if let Ok(n) = n.parse::<usize>() {
+                    pm.insert("index".into(), n.to_string());
+                }
+            }
+            Some(pm)
+        }
+        ["i", "bookmarks"] => url
+            .query_pairs()
+            .find(|(k, _)| k == "post_id")
+            .map(|(_, v)| v.into_owned())
+            .filter(|v| digits(v))
+            .map(|v| one("id", &v)),
+        _ => None,
+    }
+}
+
+/// vimeo.com/ID, /ID/KEY, /video/ID, /channels/x/ID, /groups/x/videos/ID, player.vimeo.com/video/ID.
+fn extract_vimeo(seg: &[&str]) -> Option<HashMap<String, String>> {
+    let digits = |s: &str| !s.is_empty() && s.len() <= 12 && s.chars().all(|c| c.is_ascii_digit());
+    let (id, pass) = match seg {
+        ["video", id, rest @ ..] if digits(id) => (*id, rest.first().copied()),
+        ["channels", _, id, ..] if digits(id) => (*id, None),
+        ["groups", _, "videos", id, ..] if digits(id) => (*id, None),
+        [id, rest @ ..] if digits(id) => (*id, rest.first().copied()),
+        _ => return None,
+    };
+    let mut pm = one("id", id);
+    if let Some(p) = pass.filter(|p| p.len() == 10 && p.chars().all(|c| c.is_ascii_hexdigit())) {
+        pm.insert("password".into(), p.to_string());
+    }
+    Some(pm)
 }
 
 fn is_facebook_host(host: &str) -> bool {
@@ -447,6 +520,23 @@ mod tests {
         assert_eq!((p.pattern_match["author"].as_str(), p.pattern_match["song"].as_str(), p.pattern_match["accessKey"].as_str()), ("artist-name", "track-name", "AbC12"));
         assert_eq!(get("https://on.soundcloud.com/AbCdE", "shortLink"), ("soundcloud".into(), "AbCdE".into()));
         assert!(extract("https://soundcloud.com/artist-name/sets").is_none());
+    }
+
+    #[test]
+    fn streamable_tumblr_twitch_twitter_vimeo_links() {
+        assert_eq!(get("https://streamable.com/abc12", "id"), ("streamable".into(), "abc12".into()));
+        assert_eq!(get("https://streamable.com/e/abc12", "id").1, "abc12");
+        let p = extract("https://someblog.tumblr.com/post/123456789/some-title").unwrap();
+        assert_eq!((p.host.as_str(), p.pattern_match["user"].as_str(), p.pattern_match["id"].as_str()), ("tumblr", "someblog", "123456789"));
+        assert_eq!(get("https://www.tumblr.com/someblog/123456789", "user").1, "someblog");
+        assert_eq!(get("https://clips.twitch.tv/FunnyClipSlug-abc", "clip"), ("twitch".into(), "FunnyClipSlug-abc".into()));
+        assert_eq!(get("https://www.twitch.tv/streamer/clip/FunnyClipSlug-abc?x=1", "clip").1, "FunnyClipSlug-abc");
+        assert_eq!(get("https://x.com/user/status/1866548458491846706", "id"), ("twitter".into(), "1866548458491846706".into()));
+        assert_eq!(get("https://twitter.com/user/status/1866548458491846706/video/2", "index").1, "2");
+        assert_eq!(get("https://vimeo.com/76979871", "id"), ("vimeo".into(), "76979871".into()));
+        assert_eq!(get("https://vimeo.com/76979871/abcdef1234", "password").1, "abcdef1234");
+        assert_eq!(get("https://player.vimeo.com/video/76979871", "id").1, "76979871");
+        assert_eq!(get("https://vimeo.com/channels/staffpicks/76979871", "id").1, "76979871");
     }
 
     #[test]

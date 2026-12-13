@@ -1,5 +1,5 @@
 /// Сервисы, для которых уже есть рабочий код скачивания.
-const WORKING_SERVICES: &[&str] = &["bilibili", "bluesky", "dailymotion", "facebook", "instagram", "loom", "newgrounds", "ok", "pinterest", "reddit", "rutube", "snapchat", "soundcloud", "tiktok", "vk", "youtube"];
+const WORKING_SERVICES: &[&str] = &["bilibili", "bluesky", "dailymotion", "facebook", "instagram", "loom", "newgrounds", "ok", "pinterest", "reddit", "rutube", "snapchat", "soundcloud", "streamable", "tiktok", "tumblr", "twitch", "twitter", "vimeo", "vk", "youtube"];
 
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")

@@ -140,6 +140,29 @@ pub async fn process_request(
             pattern_match.get("accessKey").map(|s| s.as_str()),
             pattern_match.get("shortLink").map(|s| s.as_str()),
         ).await),
+        "streamable" => Ok(services::streamable::streamable_handler(
+            pattern_match.get("id").map(|s| s.as_str()).unwrap_or(""),
+            video_quality,
+        ).await),
+        "tumblr" => Ok(services::tumblr::tumblr_handler(
+            pattern_match.get("user").map(|s| s.as_str()).unwrap_or(""),
+            pattern_match.get("id").map(|s| s.as_str()).unwrap_or(""),
+            is_audio_only,
+        ).await),
+        "twitch" => Ok(services::twitch::twitch_handler(
+            pattern_match.get("clip").map(|s| s.as_str()).unwrap_or(""),
+            video_quality,
+        ).await),
+        "twitter" => Ok(services::twitter::twitter_handler(
+            pattern_match.get("id").map(|s| s.as_str()).unwrap_or(""),
+            pattern_match.get("index").and_then(|s| s.parse().ok()),
+            is_audio_only,
+        ).await),
+        "vimeo" => Ok(services::vimeo::vimeo_handler(
+            pattern_match.get("id").map(|s| s.as_str()).unwrap_or(""),
+            pattern_match.get("password").map(|s| s.as_str()),
+            video_quality,
+        ).await),
         "facebook" => Ok(services::facebook::facebook_handler(
             pattern_match.get("id").map(|s| s.as_str()),
             pattern_match.get("shareType").map(|s| s.as_str()),
