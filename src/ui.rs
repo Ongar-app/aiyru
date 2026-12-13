@@ -127,7 +127,12 @@ const PAGE: &str = r#"<!DOCTYPE html>
             'error.api.link.unsupported': 'Такой тип ссылки пока не поддерживается.',
             'error.api.service.unsupported': 'Этот сервис отключён.',
             'error.api.service.audio_not_supported': 'Для этого сервиса нельзя скачать только звук.',
-            'error.api.content.video.unavailable': 'Видео недоступно: оно удалено, закрыто или ограничено по возрасту или стране.',
+            'error.api.content.video.unavailable': 'YouTube не отдал это видео. Посмотрите окно, где запущен Aiyru: там написано, что именно ответил YouTube.',
+            'error.api.content.video.age': 'Видео с ограничением по возрасту, без входа в аккаунт его не скачать.',
+            'error.api.content.video.region': 'Видео недоступно в вашей стране.',
+            'error.api.content.video.private': 'Это закрытое видео.',
+            'error.api.content.video.live': 'Прямые трансляции пока не поддерживаются.',
+            'error.api.youtube.bot_check': 'YouTube решил, что запрос от робота. Попробуйте через пару минут или с другой сети.',
             'error.api.fetch.empty': 'Сервис не отдал файлы для этого видео.',
             'error.api.fetch.critical': 'Не удалось связаться с сервисом. Проверьте интернет и попробуйте ещё раз.',
         };
