@@ -25,8 +25,9 @@ pub async fn root_handler(
         .unwrap_or("");
 
     if accept.contains("text/html") {
+        let version = format!("0.1.0, сборка {}", env!("AIYRU_COMMIT"));
         let html = ui::get_html_interface(
-            "0.1.0",
+            &version,
             &config.api_url,
             &config.enabled_services.iter().cloned().collect::<Vec<_>>(),
             state.ffmpeg,
@@ -47,7 +48,7 @@ pub async fn root_handler(
                 "ffmpeg": state.ffmpeg
             },
             "git": {
-                "commit": "unknown",
+                "commit": env!("AIYRU_COMMIT"),
                 "branch": "main",
                 "remote": "https://github.com/your-repo/aiyru"
             }
