@@ -156,9 +156,25 @@ pub async fn tunnel_handler(
     if let Some(cl) = content_length {
         builder = builder.header(reqwest::header::CONTENT_LENGTH, cl);
     }
+    if let Some(name) = params.get("filename").map(|n| safe_filename(n)).filter(|n| !n.is_empty()) {
+        builder = builder.header(
+            reqwest::header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{}\"", name),
+        );
+    }
 
     match builder.body(axum::body::Body::from_stream(response.bytes_stream())) {
         Ok(body) => body.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+/// Оставляет в имени файла только безопасные символы.
+fn safe_filename(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        .take(120)
+        .collect::<String>()
+        .trim_start_matches('.')
+        .to_string()
 }
