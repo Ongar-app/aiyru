@@ -1,0 +1,116 @@
+pub mod url;
+pub mod patterns;
+pub mod match_action;
+pub mod services;
+
+use serde_json::{json, Value};
+use url::extract;
+use patterns::testers;
+use match_action::{match_action, MatchActionInput};
+use crate::config::Config;
+
+pub async fn process_request(
+    url: &str,
+    params: &Value,
+    config: &Config,
+) -> Value {
+    // Парсинг URL
+    let parsed = match extract(url) {
+        Some(p) => p,
+        None => {
+            return json!({
+                "status": "error",
+                "error": { "code": "error.api.link.invalid" }
+            });
+        }
+    };
+
+    let host = parsed.host.as_str();
+    let pattern_match = &parsed.pattern_match;
+
+    // Проверка поддержки сервиса
+    if !config.enabled_services.contains(host) {
+        return json!({
+            "status": "error",
+            "error": { "code": "error.api.service.unsupported" }
+        });
+    }
+
+    // Валидация паттерна
+    let testers_map = testers();
+    if let Some(tester) = testers_map.get(host) {
+        if !tester(pattern_match) {
+            return json!({
+                "status": "error",
+                "error": {
+                    "code": "error.api.link.unsupported",
+                    "context": { "service": host }
+                }
+            });
+        }
+    }
+
+    // Извлечение параметров
+    let video_quality = params.get("videoQuality").and_then(|v| v.as_str()).unwrap_or("1080");
+    let youtube_codec = params.get("youtubeVideoCodec").and_then(|v| v.as_str()).unwrap_or("h264");
+    let youtube_container = params.get("youtubeVideoContainer").and_then(|v| v.as_str()).unwrap_or("auto");
+    let download_mode = params.get("downloadMode").and_then(|v| v.as_str()).unwrap_or("auto");
+    let is_audio_only = download_mode == "audio";
+    let is_audio_muted = download_mode == "mute";
+    let youtube_hls = params.get("youtubeHLS").and_then(|v| v.as_bool()).unwrap_or(false);
+    let audio_format = params.get("audioFormat").and_then(|v| v.as_str()).unwrap_or("mp3");
+    let audio_bitrate = params.get("audioBitrate").and_then(|v| v.as_str()).unwrap_or("128");
+    let disable_metadata = params.get("disableMetadata").and_then(|v| v.as_bool()).unwrap_or(false);
+    let filename_style = params.get("filenameStyle").and_then(|v| v.as_str()).unwrap_or("basic");
+    let convert_gif = params.get("convertGif").and_then(|v| v.as_bool()).unwrap_or(true);
+    let always_proxy = params.get("alwaysProxy").and_then(|v| v.as_bool()).unwrap_or(false);
+    let local_processing = params.get("localProcessing").and_then(|v| v.as_str()).unwrap_or("disabled");
+
+    // Обработка в зависимости от сервиса
+    let result = match host {
+        "youtube" => {
+            let video_id = pattern_match.get("id").map(|v| v.as_str()).unwrap_or("");
+            services::youtube::youtube_handler(
+                video_id,
+                video_quality,
+                youtube_codec,
+                youtube_container,
+                is_audio_only,
+                is_audio_muted,
+                youtube_hls,
+                config,
+            ).await
+        }
+        _ => {
+            Ok(json!({ "error": "fetch.empty" }))
+        }
+    };
+
+    match result {
+        Ok(r) => {
+            let input = MatchActionInput {
+                r,
+                host: host.to_string(),
+                audio_format: audio_format.to_string(),
+                is_audio_only,
+                is_audio_muted,
+                disable_metadata,
+                filename_style: filename_style.to_string(),
+                convert_gif,
+                audio_bitrate: audio_bitrate.to_string(),
+                always_proxy,
+                local_processing: local_processing.to_string(),
+            };
+            match_action(input)
+        }
+        Err(e) => {
+            json!({
+                "status": "error",
+                "error": {
+                    "code": "error.api.fetch.critical",
+                    "context": { "service": host }
+                }
+            })
+        }
+    }
+}

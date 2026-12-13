@@ -1,0 +1,27 @@
+﻿# Скомпилированные бинарники и кэш сборки
+target/
+*.exe
+*.dll
+*.pdb
+*.ilk
+
+# Секреты — НИКОГДА не пушить!
+.env
+*.env
+keys.json
+cookies.json
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.suo
+
+# OS
+Thumbs.db
+.DS_Store
+desktop.ini
+
+# Логи
+*.log
+logs/
