@@ -25,7 +25,7 @@ pub fn extract(url: &str) -> Option<ParsedUrl> {
 fn extract_youtube_id(url: &str) -> Option<String> {
     // https://www.youtube.com/watch?v=ID
     if let Some(pos) = url.find("watch?v=") {
-        let id = &url[pos + 8..pos + 19];
+        let id = url.get(pos + 8..pos + 19).unwrap_or("");
         if is_valid_youtube_id(id) {
             return Some(id.to_string());
         }
@@ -46,7 +46,7 @@ fn extract_youtube_id(url: &str) -> Option<String> {
 
     // https://www.youtube.com/shorts/ID
     if let Some(pos) = url.find("/shorts/") {
-        let id = &url[pos + 8..pos + 19];
+        let id = url.get(pos + 8..pos + 19).unwrap_or("");
         if is_valid_youtube_id(id) {
             return Some(id.to_string());
         }
@@ -55,7 +55,7 @@ fn extract_youtube_id(url: &str) -> Option<String> {
     // https://music.youtube.com/watch?v=ID
     if url.contains("music.youtube.com") {
         if let Some(pos) = url.find("watch?v=") {
-            let id = &url[pos + 8..pos + 19];
+            let id = url.get(pos + 8..pos + 19).unwrap_or("");
             if is_valid_youtube_id(id) {
                 return Some(id.to_string());
             }
@@ -71,4 +71,28 @@ fn is_valid_youtube_id(id: &str) -> bool {
 
 pub fn normalize_url(url: &str) -> String {
     url.trim().trim_end_matches('/').to_string()
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn short_or_broken_links_do_not_crash() {
+        assert!(extract("https://www.youtube.com/watch?v=abc").is_none());
+        assert!(extract("https://www.youtube.com/shorts/x").is_none());
+        assert!(extract("https://www.youtube.com/watch?v=абвгдежзийк").is_none());
+    }
+
+    #[test]
+    fn valid_links_are_parsed() {
+        for u in [
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            "https://youtu.be/dQw4w9WgXcQ",
+            "https://www.youtube.com/shorts/dQw4w9WgXcQ",
+        ] {
+            let p = extract(u).expect(u);
+            assert_eq!(p.host, "youtube");
+            assert_eq!(p.pattern_match["id"], "dQw4w9WgXcQ");
+        }
+    }
 }

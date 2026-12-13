@@ -1,24 +1,74 @@
+/// Сервисы, для которых уже есть рабочий код скачивания.
+const WORKING_SERVICES: &[&str] = &["youtube"];
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
+}
+
 pub fn get_html_interface(version: &str, api_url: &str, services: &[String]) -> String {
-    let services_html = services
+    let mut sorted: Vec<&String> = services.iter().collect();
+    sorted.sort();
+    let services_html = sorted
         .iter()
-        .map(|s| format!(r#"<li>{}</li>"#, s))
+        .map(|s| {
+            let name = escape_html(s);
+            if WORKING_SERVICES.contains(&s.as_str()) {
+                format!(r#"<li class="ok">{name} <span class="tag">работает</span></li>"#)
+            } else {
+                format!(r#"<li class="soon">{name} <span class="tag">скоро</span></li>"#)
+            }
+        })
         .collect::<Vec<_>>()
         .join("\n");
 
-    format!(
-        r#"<!DOCTYPE html>
+    PAGE.replace("{{VERSION}}", &escape_html(version))
+        .replace("{{API_URL}}", &escape_html(api_url))
+        .replace("{{COUNT}}", &services.len().to_string())
+        .replace("{{SERVICES}}", &services_html)
+}
+
+const PAGE: &str = r#"<!DOCTYPE html>
 <html lang="ru">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Aiyru Cabinet</title>
     <style>
-        body {{ font-family: sans-serif; background: #f5f7fa; margin: 0; }}
-        .header {{ background: #1e3a5f; color: white; padding: 15px 30px; display: flex; justify-content: space-between; align-items: center; }}
-        .header-title {{ font-size: 20px; font-weight: 600; }}
-        .container {{ max-width: 1400px; margin: 0 auto; padding: 30px; }}
-        .page-title {{ font-size: 28px; color: #1e3a5f; }}
-        .services {{ background: white; padding: 20px; border-radius: 8px; margin-top: 20px; }}
-        ul {{ columns: 3; }}
+        * { box-sizing: border-box; }
+        body { font-family: system-ui, sans-serif; background: #f5f7fa; margin: 0; color: #1f2937; }
+        .header { background: #1e3a5f; color: white; padding: 15px 30px; display: flex; justify-content: space-between; align-items: center; }
+        .header-title { font-size: 20px; font-weight: 600; }
+        .container { max-width: 900px; margin: 0 auto; padding: 30px; }
+        .page-title { font-size: 28px; color: #1e3a5f; margin-top: 0; }
+        .card { background: white; padding: 24px; border-radius: 10px; margin-top: 20px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
+        .row { display: flex; gap: 10px; flex-wrap: wrap; }
+        input[type=url] { flex: 1 1 400px; padding: 12px 14px; font-size: 16px; border: 1px solid #cbd5e1; border-radius: 8px; }
+        input[type=url]:focus { outline: 2px solid #3b82f6; border-color: transparent; }
+        button { padding: 12px 22px; font-size: 16px; font-weight: 600; color: white; background: #2563eb; border: none; border-radius: 8px; cursor: pointer; }
+        button:hover { background: #1d4ed8; }
+        button:disabled { background: #94a3b8; cursor: wait; }
+        .options { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 14px; font-size: 15px; }
+        .options label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+        select { padding: 6px 8px; font-size: 15px; border-radius: 6px; border: 1px solid #cbd5e1; }
+        #result { margin-top: 18px; }
+        .msg { padding: 12px 14px; border-radius: 8px; }
+        .msg.error { background: #fef2f2; color: #991b1b; }
+        .msg.info { background: #eff6ff; color: #1e40af; }
+        .msg.ok { background: #f0fdf4; color: #166534; }
+        .dl { display: inline-block; margin: 10px 10px 0 0; padding: 10px 18px; background: #16a34a; color: white; text-decoration: none; border-radius: 8px; font-weight: 600; }
+        .dl:hover { background: #15803d; }
+        .meta { color: #64748b; font-size: 14px; }
+        ul.services { columns: 3; padding-left: 18px; }
+        ul.services li { margin: 4px 0; }
+        li.soon { color: #94a3b8; }
+        .tag { font-size: 11px; padding: 1px 6px; border-radius: 8px; margin-left: 4px; }
+        li.ok .tag { background: #dcfce7; color: #166534; }
+        li.soon .tag { background: #f1f5f9; color: #64748b; }
+        @media (max-width: 600px) { ul.services { columns: 2; } .container { padding: 16px; } }
     </style>
 </head>
 <body>
@@ -28,28 +78,134 @@ pub fn get_html_interface(version: &str, api_url: &str, services: &[String]) -> 
     </div>
     <div class="container">
         <h1 class="page-title">Aiyru Media Downloader</h1>
-        <p>Версия: {version}</p>
-        <p>URL: {api_url}</p>
-        <div class="services">
-            <h2>Поддерживаемые сервисы ({count})</h2>
-            <ul>{services_html}</ul>
+
+        <div class="card">
+            <form id="form">
+                <div class="row">
+                    <input id="url" type="url" required placeholder="Вставьте ссылку, например https://youtu.be/..." autocomplete="off">
+                    <button id="go" type="submit">Скачать</button>
+                </div>
+                <div class="options">
+                    <label><input type="radio" name="mode" value="auto" checked> Видео</label>
+                    <label><input type="radio" name="mode" value="audio"> Только звук</label>
+                    <label><input type="radio" name="mode" value="mute"> Видео без звука</label>
+                    <label>Качество
+                        <select id="quality">
+                            <option value="max">Максимальное</option>
+                            <option value="2160">2160p</option>
+                            <option value="1440">1440p</option>
+                            <option value="1080" selected>1080p</option>
+                            <option value="720">720p</option>
+                            <option value="480">480p</option>
+                            <option value="360">360p</option>
+                        </select>
+                    </label>
+                </div>
+            </form>
+            <div id="result"></div>
         </div>
+
+        <div class="card">
+            <h2>Сервисы ({{COUNT}})</h2>
+            <ul class="services">{{SERVICES}}</ul>
+        </div>
+        <p class="meta">Версия {{VERSION}} · {{API_URL}}</p>
     </div>
     <script>
-        function updateTime() {{
+        function updateTime() {
             const now = new Date();
             const h = String(now.getHours()).padStart(2, '0');
             const m = String(now.getMinutes()).padStart(2, '0');
-            document.getElementById('time').textContent = `${{h}}:${{m}}`;
-        }}
+            document.getElementById('time').textContent = h + ':' + m;
+        }
         updateTime();
         setInterval(updateTime, 1000);
+
+        const ERRORS = {
+            'error.api.link.missing': 'Вставьте ссылку.',
+            'error.api.link.invalid': 'Не удалось распознать ссылку. Сейчас поддерживаются ссылки на YouTube.',
+            'error.api.link.unsupported': 'Такой тип ссылки пока не поддерживается.',
+            'error.api.service.unsupported': 'Этот сервис отключён.',
+            'error.api.service.audio_not_supported': 'Для этого сервиса нельзя скачать только звук.',
+            'error.api.content.video.unavailable': 'Видео недоступно: оно удалено, закрыто или ограничено по возрасту или стране.',
+            'error.api.fetch.empty': 'Сервис не отдал файлы для этого видео.',
+            'error.api.fetch.critical': 'Не удалось связаться с сервисом. Проверьте интернет и попробуйте ещё раз.',
+        };
+
+        const form = document.getElementById('form');
+        const btn = document.getElementById('go');
+        const result = document.getElementById('result');
+
+        function show(cls, html) {
+            result.innerHTML = '<div class="msg ' + cls + '">' + html + '</div>';
+        }
+
+        function esc(s) {
+            return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+        }
+
+        function tunnelLink(url, filename, label) {
+            const href = '/tunnel?url=' + encodeURIComponent(url) + '&filename=' + encodeURIComponent(filename);
+            return '<a class="dl" href="' + esc(href) + '" download="' + esc(filename) + '">' + esc(label) + '</a>';
+        }
+
+        function audioName(filename) {
+            return filename.replace(/\.[^.]+$/, '') + '.m4a';
+        }
+
+        function render(data, mode) {
+            if (!data || data.status === 'error') {
+                const code = data && data.error && data.error.code;
+                show('error', esc(ERRORS[code] || ('Ошибка: ' + (code || 'неизвестная'))));
+                return;
+            }
+            const filename = data.filename || (data.output && data.output.filename) || 'file';
+            let urls = data.url !== undefined ? data.url : data.tunnel;
+            if (!Array.isArray(urls)) urls = [urls];
+            urls = urls.filter(Boolean);
+            if (urls.length === 0) {
+                show('error', 'Сервис не отдал файлы для этого видео.');
+                return;
+            }
+            if (urls.length >= 2) {
+                show('info', 'YouTube отдаёт картинку и звук отдельными файлами. Скачайте оба: склейку в один файл добавим позже.<br>' +
+                    tunnelLink(urls[0], filename, 'Скачать видео') +
+                    tunnelLink(urls[1], audioName(filename), 'Скачать звук'));
+                return;
+            }
+            const label = mode === 'audio' ? 'Скачать звук' : 'Скачать файл';
+            const name = mode === 'audio' ? audioName(filename) : filename;
+            show('ok', 'Готово.<br>' + tunnelLink(urls[0], name, label));
+        }
+
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const url = document.getElementById('url').value.trim();
+            if (!url) { show('error', ERRORS['error.api.link.missing']); return; }
+            const mode = form.querySelector('input[name=mode]:checked').value;
+            btn.disabled = true;
+            btn.textContent = 'Ищу…';
+            show('info', 'Получаю файлы…');
+            try {
+                const res = await fetch('/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    body: JSON.stringify({
+                        url: url,
+                        downloadMode: mode,
+                        videoQuality: document.getElementById('quality').value,
+                    }),
+                });
+                let data = null;
+                try { data = await res.json(); } catch (_) {}
+                render(data, mode);
+            } catch (err) {
+                show('error', 'Сервер не отвечает. Проверьте, что Aiyru запущен.');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = 'Скачать';
+            }
+        });
     </script>
 </body>
-</html>"#,
-        version = version,
-        api_url = api_url,
-        services_html = services_html,
-        count = services.len
-    )
-}
+</html>"#;
