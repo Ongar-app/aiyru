@@ -26,8 +26,14 @@ use tokio::io::AsyncWriteExt;
 
 use super::{attachment, source};
 
-/// Сколько держать готовый, но не забранный файл.
-const JOB_TTL: Duration = Duration::from_secs(60 * 60);
+/// Сколько держать готовый, но не забранный файл (или ошибку), прежде чем удалить.
+const DONE_TTL: Duration = Duration::from_secs(15 * 60);
+/// Предел для любого задания, даже если оно ещё идёт: потом папка удаляется.
+const MAX_JOB_AGE: Duration = Duration::from_secs(3 * 60 * 60);
+/// Как часто проверять, что пора удалить.
+const CLEANUP_EVERY: Duration = Duration::from_secs(60);
+/// Начало имени временных папок Aiyru.
+const TEMP_PREFIX: &str = "aiyru-";
 
 /// Путь к ffmpeg: переменная FFMPEG_PATH или просто "ffmpeg" из PATH.
 pub fn ffmpeg_path() -> String {
@@ -72,6 +78,8 @@ struct Job {
     done: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
     created: Instant,
+    /// Когда задание закончилось (готово или ошибка).
+    finished: Option<Instant>,
     dir: Option<TempDir>,
     hls: bool,
 }
@@ -81,10 +89,53 @@ fn jobs() -> &'static Mutex<HashMap<String, Job>> {
     JOBS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Нужно ли уже удалить задание вместе с его файлами.
+fn expired(j: &Job) -> bool {
+    j.created.elapsed() > MAX_JOB_AGE || j.finished.map_or(false, |t| t.elapsed() > DONE_TTL)
+}
+
+/// Убирает старые задания; их папки удаляются вместе с ними.
+fn purge_expired() {
+    let removed: Vec<Job> = {
+        let mut map = jobs().lock().unwrap();
+        let ids: Vec<String> = map.iter().filter(|(_, j)| expired(j)).map(|(id, _)| id.clone()).collect();
+        ids.iter().filter_map(|id| map.remove(id)).collect()
+    };
+    if !removed.is_empty() {
+        tracing::info!("удалено старых временных файлов: {}", removed.len());
+    }
+    drop(removed); // папки удаляются здесь, уже без блокировки
+}
+
+/// Удаляет папки, оставшиеся от прошлого запуска (например, после закрытия окна),
+/// и запускает регулярную уборку. Файлы пользователей на сервере не хранятся:
+/// готовый файл удаляется сразу после передачи, незабранный — через 15 минут.
+pub fn start_cleanup() {
+    let tmp = std::env::temp_dir();
+    if let Ok(entries) = std::fs::read_dir(&tmp) {
+        for e in entries.flatten() {
+            let name = e.file_name();
+            if name.to_string_lossy().starts_with(TEMP_PREFIX) && e.path().is_dir() {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    tokio::spawn(async {
+        let mut tick = tokio::time::interval(CLEANUP_EVERY);
+        loop {
+            tick.tick().await;
+            purge_expired();
+        }
+    });
+}
+
 fn set_stage(id: &str, stage: Stage, error: Option<String>) {
     if let Some(job) = jobs().lock().unwrap().get_mut(id) {
         job.stage = stage;
         job.error = error;
+        if matches!(stage, Stage::Ready | Stage::Failed) {
+            job.finished = Some(Instant::now());
+        }
         if stage == Stage::Failed {
             job.dir = None; // удаляем временные файлы сразу
         }
@@ -298,17 +349,16 @@ pub async fn start_handler(Json(req): Json<StartRequest>) -> Response {
     });
 
     let id = nanoid::nanoid!(12);
-    let dir = std::env::temp_dir().join(format!("aiyru-{}", id));
+    let dir = std::env::temp_dir().join(format!("{}{}", TEMP_PREFIX, id));
     if let Err(e) = tokio::fs::create_dir_all(&dir).await {
         tracing::error!("merge: не создать временную папку: {}", e);
         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Не удалось создать временную папку." })))
             .into_response();
     }
 
+    purge_expired();
     {
         let mut map = jobs().lock().unwrap();
-        // Убираем старые задания, которые никто не забрал.
-        map.retain(|_, j| j.created.elapsed() < JOB_TTL);
         map.insert(
             id.clone(),
             Job {
@@ -320,6 +370,7 @@ pub async fn start_handler(Json(req): Json<StartRequest>) -> Response {
                 done: Arc::new(AtomicU64::new(0)),
                 total: Arc::new(AtomicU64::new(0)),
                 created: Instant::now(),
+                finished: None,
                 dir: Some(TempDir(dir.clone())),
                 hls: hls.is_some(),
             },
