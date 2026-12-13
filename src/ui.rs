@@ -1,5 +1,5 @@
 /// Сервисы, для которых уже есть рабочий код скачивания.
-const WORKING_SERVICES: &[&str] = &["youtube"];
+const WORKING_SERVICES: &[&str] = &["instagram", "tiktok", "vk", "youtube"];
 
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -84,7 +84,7 @@ const PAGE: &str = r#"<!DOCTYPE html>
         <div class="card">
             <form id="form">
                 <div class="row">
-                    <input id="url" type="url" required placeholder="Вставьте ссылку, например https://youtu.be/..." autocomplete="off">
+                    <input id="url" type="url" required placeholder="Ссылка на YouTube, Instagram, TikTok или VK" autocomplete="off">
                     <button id="go" type="submit">Скачать</button>
                 </div>
                 <div class="options">
@@ -125,11 +125,18 @@ const PAGE: &str = r#"<!DOCTYPE html>
 
         const ERRORS = {
             'error.api.link.missing': 'Вставьте ссылку.',
-            'error.api.link.invalid': 'Не удалось распознать ссылку. Сейчас поддерживаются ссылки на YouTube.',
+            'error.api.link.invalid': 'Не удалось распознать ссылку. Сейчас поддерживаются YouTube, Instagram, TikTok и VK.',
             'error.api.link.unsupported': 'Такой тип ссылки пока не поддерживается.',
             'error.api.service.unsupported': 'Этот сервис отключён.',
             'error.api.service.audio_not_supported': 'Для этого сервиса нельзя скачать только звук.',
-            'error.api.content.video.unavailable': 'YouTube не отдал это видео. Посмотрите окно, где запущен Aiyru: там написано, что именно ответил YouTube.',
+            'error.api.content.video.unavailable': 'Сервис не отдал это видео. Посмотрите окно, где запущен Aiyru: там написано, что именно ответил сайт.',
+            'error.api.content.post.unavailable': 'Пост удалён или недоступен.',
+            'error.api.content.post.age': 'Пост с ограничением 18+, без входа в аккаунт его не скачать.',
+            'error.api.content.no_audio': 'В этом посте нет видео, поэтому звук скачать нельзя.',
+            'error.api.fetch.short_link': 'Не удалось открыть короткую ссылку. Откройте её в браузере и вставьте полную ссылку.',
+            'error.api.fetch.fail': 'Сайт ответил не так, как ожидалось. Посмотрите окно, где запущен Aiyru: там написано, что именно он ответил.',
+            'error.api.instagram.blocked': 'Instagram не отдал пост. Он может быть закрытым или 18+, или Instagram временно не пускает гостей. Попробуйте позже; подробности в окне, где запущен Aiyru.',
+            'error.api.instagram.story': 'Истории Instagram без входа в аккаунт скачать нельзя.',
             'error.api.content.video.age': 'Видео с ограничением по возрасту, без входа в аккаунт его не скачать.',
             'error.api.content.video.region': 'Видео недоступно в вашей стране.',
             'error.api.content.video.private': 'Это закрытое видео.',
@@ -175,10 +182,25 @@ const PAGE: &str = r#"<!DOCTYPE html>
             return filename.replace(/\.[^.]+$/, '') + '.m4a';
         }
 
+        const KIND_LABEL = { video: 'Видео', photo: 'Фото', audio: 'Звук' };
+
+        function isPhoto(filename) {
+            return /\.(jpe?g|png|webp|heic)$/i.test(filename);
+        }
+
         function render(data, mode) {
             if (!data || data.status === 'error') {
                 const code = data && data.error && data.error.code;
                 show('error', esc(ERRORS[code] || ('Ошибка: ' + (code || 'неизвестная'))));
+                return;
+            }
+
+            // В посте несколько файлов: по кнопке на каждый.
+            if (data.status === 'picker' && Array.isArray(data.picker)) {
+                const buttons = data.picker.map((item, i) =>
+                    tunnelLink(item.url, item.filename || ('file_' + (i + 1)),
+                        (KIND_LABEL[item.type] || 'Файл') + ' ' + (i + 1))).join('');
+                show('ok', 'В посте несколько файлов, скачайте нужные.<br>' + buttons);
                 return;
             }
             const filename = data.filename || (data.output && data.output.filename) || 'file';
@@ -205,7 +227,9 @@ const PAGE: &str = r#"<!DOCTYPE html>
                 return;
             }
 
-            if (mode === 'audio') {
+            if (isPhoto(filename)) {
+                show('ok', 'Готово.<br>' + tunnelLink(urls[0], filename, 'Скачать фото'));
+            } else if (mode === 'audio') {
                 const name = audioName(filename);
                 show('ok', 'Готово.<br>' + (FFMPEG ? mergeLink(null, urls[0], name, 'Скачать звук') : tunnelLink(urls[0], name, 'Скачать звук')));
             } else if (mode === 'mute') {

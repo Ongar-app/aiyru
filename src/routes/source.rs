@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use futures_util::StreamExt;
 
 use super::safe_url;
-use crate::processing::services::youtube::DOWNLOAD_USER_AGENT;
+use crate::processing::services::{common, youtube::DOWNLOAD_USER_AGENT};
 
 const MAX_REDIRECTS: usize = 5;
 const CHUNK_SIZE: u64 = 10 * 1024 * 1024;
@@ -39,6 +39,8 @@ fn content_range_total(resp: &reqwest::Response) -> Option<u64> {
 }
 
 pub async fn open(raw: &str) -> Result<Source, StatusCode> {
+    // Заголовки, которые сервис попросил для этой ссылки (cookie TikTok, User-Agent VK).
+    let extra = common::headers_for(raw);
     let mut current = raw.to_string();
     for _ in 0..=MAX_REDIRECTS {
         let (target, host, addr) = safe_url::check(&current).await.map_err(|reason| {
@@ -55,6 +57,9 @@ pub async fn open(raw: &str) -> Result<Source, StatusCode> {
 
         let chunked = is_googlevideo(&target);
         let mut request = client.get(target.clone());
+        for (name, value) in &extra {
+            request = request.header(name.as_str(), value.as_str());
+        }
         if chunked {
             // YouTube отдаёт файлы быстро только кусками, поэтому качаем по частям.
             request = request.header(reqwest::header::RANGE, format!("bytes=0-{}", CHUNK_SIZE - 1));
@@ -75,7 +80,11 @@ pub async fn open(raw: &str) -> Result<Source, StatusCode> {
             continue;
         }
         if !resp.status().is_success() {
-            tracing::warn!("source: источник ответил {}", resp.status());
+            tracing::warn!(
+                "source: {} ответил {}",
+                target.host_str().unwrap_or("?"),
+                resp.status()
+            );
         }
 
         let content_type = resp.headers().get(reqwest::header::CONTENT_TYPE).cloned();

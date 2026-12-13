@@ -19,6 +19,95 @@ pub fn extract(url: &str) -> Option<ParsedUrl> {
         });
     }
 
+    let parsed = reqwest::Url::parse(url).ok()?;
+    let host = parsed.host_str()?.to_lowercase();
+    let host = host.trim_start_matches("www.");
+    let segments: Vec<&str> = parsed
+        .path_segments()
+        .map(|s| s.filter(|p| !p.is_empty()).collect())
+        .unwrap_or_default();
+
+    let found = if host == "instagram.com" || host == "ddinstagram.com" || host == "m.instagram.com" {
+        extract_instagram(&segments).map(|pm| ("instagram", pm))
+    } else if host == "tiktok.com" || host.ends_with(".tiktok.com") {
+        extract_tiktok(host, &segments).map(|pm| ("tiktok", pm))
+    } else if is_vk_host(host) {
+        extract_vk(&parsed, &segments).map(|pm| ("vk", pm))
+    } else {
+        None
+    };
+    found.map(|(h, pm)| ParsedUrl { host: h.to_string(), pattern_match: pm })
+}
+
+fn one(key: &str, value: &str) -> HashMap<String, String> {
+    let mut pm = HashMap::new();
+    pm.insert(key.to_string(), value.to_string());
+    pm
+}
+
+fn is_code(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// instagram.com/p/ID, /reel/ID, /reels/ID, /tv/ID, /user/p/ID, /share/ID, /share/reel/ID,
+/// /stories/user/ID (истории без входа не скачать, но ссылку узнаём).
+fn extract_instagram(seg: &[&str]) -> Option<HashMap<String, String>> {
+    let kinds = ["p", "reel", "reels", "tv"];
+    match seg {
+        [k, id, ..] if kinds.contains(k) && is_code(id) => Some(one("postId", id)),
+        ["share", k, id, ..] if kinds.contains(k) && is_code(id) => Some(one("shareId", id)),
+        ["share", id, ..] if is_code(id) => Some(one("shareId", id)),
+        [_user, k, id, ..] if kinds.contains(k) && is_code(id) => Some(one("postId", id)),
+        ["stories", user, id, ..] if is_code(user) || user.contains('.') => {
+            let mut pm = one("storyId", id);
+            pm.insert("username".into(), user.to_string());
+            Some(pm)
+        }
+        _ => None,
+    }
+}
+
+/// tiktok.com/@user/video/ID, /@user/photo/ID, /v/ID.html, /t/SHORT, vt.tiktok.com/SHORT.
+fn extract_tiktok(host: &str, seg: &[&str]) -> Option<HashMap<String, String>> {
+    let numeric = |s: &str| !s.is_empty() && s.len() <= 21 && s.chars().all(|c| c.is_ascii_digit());
+    match seg {
+        [_user, "video" | "photo", id, ..] if numeric(id) => Some(one("postId", id)),
+        ["i18n", "share", "video", id, ..] if numeric(id) => Some(one("postId", id)),
+        ["v", file, ..] => {
+            let id = file.trim_end_matches(".html");
+            numeric(id).then(|| one("postId", id))
+        }
+        ["t", short, ..] if is_code(short) => Some(one("shortLink", short)),
+        [short] if (host.starts_with("vt.") || host.starts_with("vm.")) && is_code(short) => {
+            Some(one("shortLink", short))
+        }
+        _ => None,
+    }
+}
+
+fn is_vk_host(host: &str) -> bool {
+    let h = host.trim_start_matches("m.");
+    matches!(h, "vk.com" | "vk.ru" | "vkvideo.ru" | "vkontakte.ru")
+}
+
+/// vk.com/video-123_456, /clip-123_456, /video123_456_KEY, а также ?z=video-123_456.
+fn extract_vk(url: &reqwest::Url, seg: &[&str]) -> Option<HashMap<String, String>> {
+    let re = regex::Regex::new(r"^(?:video|clip)(-?\d{1,12})_(\d{1,12})(?:_([0-9a-fA-F]{1,24}))?").ok()?;
+    let z = url
+        .query_pairs()
+        .find(|(k, _)| k == "z")
+        .map(|(_, v)| v.into_owned());
+    let candidates = z.into_iter().chain(seg.iter().map(|s| s.to_string()));
+    for c in candidates {
+        if let Some(m) = re.captures(&c) {
+            let mut pm = one("ownerId", &m[1]);
+            pm.insert("videoId".into(), m[2].to_string());
+            if let Some(k) = m.get(3) {
+                pm.insert("accessKey".into(), k.as_str().to_string());
+            }
+            return Some(pm);
+        }
+    }
     None
 }
 
@@ -94,5 +183,58 @@ mod tests {
             assert_eq!(p.host, "youtube");
             assert_eq!(p.pattern_match["id"], "dQw4w9WgXcQ");
         }
+    }
+
+    fn get(u: &str, key: &str) -> (String, String) {
+        let p = extract(u).expect(u);
+        (p.host.clone(), p.pattern_match.get(key).cloned().unwrap_or_default())
+    }
+
+    #[test]
+    fn instagram_links() {
+        for u in [
+            "https://www.instagram.com/p/DAbc123_-x/",
+            "https://instagram.com/reel/DAbc123_-x/?igsh=xyz",
+            "https://www.instagram.com/reels/DAbc123_-x",
+            "https://www.instagram.com/someone/p/DAbc123_-x/",
+        ] {
+            assert_eq!(get(u, "postId"), ("instagram".into(), "DAbc123_-x".into()));
+        }
+        assert_eq!(get("https://www.instagram.com/share/reel/BAx9z/", "shareId").1, "BAx9z");
+        assert_eq!(get("https://www.instagram.com/stories/some.user/3456/", "storyId").1, "3456");
+        assert!(extract("https://www.instagram.com/someone/").is_none());
+    }
+
+    #[test]
+    fn tiktok_links() {
+        assert_eq!(
+            get("https://www.tiktok.com/@user.name/video/7412345678901234567?is_from_webapp=1", "postId"),
+            ("tiktok".into(), "7412345678901234567".into())
+        );
+        assert_eq!(get("https://www.tiktok.com/@u/photo/7412345678901234567", "postId").1, "7412345678901234567");
+        assert_eq!(get("https://vt.tiktok.com/ZSabc123/", "shortLink").1, "ZSabc123");
+        assert_eq!(get("https://vm.tiktok.com/ZMabc123", "shortLink").1, "ZMabc123");
+        assert_eq!(get("https://www.tiktok.com/t/ZTabc123/", "shortLink").1, "ZTabc123");
+        assert_eq!(get("https://m.tiktok.com/v/7412345678901234567.html", "postId").1, "7412345678901234567");
+    }
+
+    #[test]
+    fn vk_links() {
+        let p = extract("https://vk.com/video-12345_456239017").unwrap();
+        assert_eq!(p.host, "vk");
+        assert_eq!(p.pattern_match["ownerId"], "-12345");
+        assert_eq!(p.pattern_match["videoId"], "456239017");
+        let p = extract("https://vkvideo.ru/video123_456?list=ln-abc").unwrap();
+        assert_eq!(p.pattern_match["ownerId"], "123");
+        let p = extract("https://vk.com/clip-1_2").unwrap();
+        assert_eq!(p.pattern_match["videoId"], "2");
+        let p = extract("https://vk.com/video-1_2_abcdef12").unwrap();
+        assert_eq!(p.pattern_match["accessKey"], "abcdef12");
+        let p = extract("https://vk.com/feed?z=video-77_88%2Fpl_cat_trends").unwrap();
+        assert_eq!(p.pattern_match["ownerId"], "-77");
+        assert_eq!(p.pattern_match["videoId"], "88");
+        let p = extract("https://m.vk.com/video-1_2").unwrap();
+        assert_eq!(p.host, "vk");
+        assert!(extract("https://vk.com/id1").is_none());
     }
 }
