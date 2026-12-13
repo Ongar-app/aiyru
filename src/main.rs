@@ -65,7 +65,9 @@ async fn main() {
         .route("/", post(routes::main_handler))
         .route("/session", post(routes::session_handler))
         .route("/tunnel", get(routes::tunnel_handler))
-        .route("/merge", get(routes::merge::merge_handler))
+        .route("/merge/start", post(routes::merge::start_handler))
+        .route("/merge/status", get(routes::merge::status_handler))
+        .route("/merge/file", get(routes::merge::file_handler))
         .layer(cors)
         .layer(RequestBodyLimitLayer::new(1024))
         .with_state(state.clone());

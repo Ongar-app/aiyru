@@ -11,7 +11,7 @@ const MAX_REDIRECTS: usize = 5;
 const CHUNK_SIZE: u64 = 10 * 1024 * 1024;
 
 pub type ByteStream = std::pin::Pin<
-    Box<dyn futures_util::Stream<Item = reqwest::Result<axum::body::Bytes>> + Send>,
+    Box<dyn futures_util::Stream<Item = std::io::Result<axum::body::Bytes>> + Send>,
 >;
 
 pub struct Source {
@@ -93,7 +93,7 @@ pub async fn open(raw: &str) -> Result<Source, StatusCode> {
             status: resp.status(),
             content_type,
             length: resp.content_length(),
-            body: Box::pin(resp.bytes_stream()),
+            body: Box::pin(resp.bytes_stream().map(|r| r.map_err(std::io::Error::other))),
         });
     }
     Err(StatusCode::BAD_GATEWAY)
@@ -114,22 +114,54 @@ fn chunked_stream(
                 return None;
             }
             let end = (start + CHUNK_SIZE).min(total) - 1;
-            let part: ByteStream = match client
-                .get(url)
-                .header(reqwest::header::RANGE, format!("bytes={}-{}", start, end))
-                .send()
-                .await
-                .and_then(|r| r.error_for_status())
-            {
-                Ok(r) => Box::pin(r.bytes_stream()),
-                Err(e) => {
-                    tracing::warn!("source: кусок {}-{} не скачался: {}", start, end, e);
-                    Box::pin(futures_util::stream::once(async move { Err(e) }))
-                }
+            let part: ByteStream = match fetch_chunk(&client, &url, start, end).await {
+                Ok(bytes) => Box::pin(futures_util::stream::once(async move { Ok(bytes) })),
+                Err(e) => Box::pin(futures_util::stream::once(async move { Err(e) })),
             };
             Some((part, end + 1))
         }
     })
     .flatten();
-    Box::pin(first.bytes_stream().chain(rest))
+    Box::pin(first.bytes_stream().map(|r| r.map_err(std::io::Error::other)).chain(rest))
+}
+
+/// Скачивает один кусок целиком, при сбое повторяет до 4 раз.
+async fn fetch_chunk(
+    client: &reqwest::Client,
+    url: &reqwest::Url,
+    start: u64,
+    end: u64,
+) -> std::io::Result<axum::body::Bytes> {
+    let expected = end - start + 1;
+    let mut attempt: u64 = 0;
+    loop {
+        attempt += 1;
+        let result = async {
+            let resp = client
+                .get(url.clone())
+                .header(reqwest::header::RANGE, format!("bytes={}-{}", start, end))
+                .send()
+                .await?
+                .error_for_status()?;
+            resp.bytes().await
+        }
+        .await;
+        let err = match result {
+            Ok(b) if b.len() as u64 == expected => return Ok(b),
+            Ok(b) => format!("пришло {} байт из {}", b.len(), expected),
+            Err(e) => {
+                if e.status() == Some(reqwest::StatusCode::FORBIDDEN) {
+                    // 403 от YouTube повтором не лечится: сервис больше не принимает ссылку.
+                    tracing::warn!("source: кусок {}-{}: YouTube ответил 403 (доступ запрещён)", start, end);
+                    return Err(std::io::Error::other("403"));
+                }
+                e.to_string()
+            }
+        };
+        tracing::warn!("source: кусок {}-{} не скачался (попытка {}): {}", start, end, attempt, err);
+        if attempt >= 4 {
+            return Err(std::io::Error::other(err));
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500 * attempt)).await;
+    }
 }
