@@ -30,6 +30,7 @@ function applyLang() {
     drawDocs();
     drawClock();
     drawWeather();
+    $('ios-steps').innerHTML = t('iosSteps').replace('{SHARE}', SHARE_ICON);
     // Перерисовываем результат на новом языке, если не идёт скачивание.
     if (lastRender && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode);
 }
@@ -397,12 +398,45 @@ form.addEventListener('submit', async (e) => {
         try { data = await res.json(); } catch (_) {}
         render(data, mode);
     } catch (err) {
-        show('error', esc(t('serverDown')));
+        show('error', esc(t(navigator.onLine === false ? 'offline' : 'serverDown')));
     } finally {
         btn.disabled = false;
         $('go-text').textContent = t('download');
     }
 });
+
+// ---------- установка как приложение (PWA) ----------
+// Значок «Поделиться» из Safari: квадрат со стрелкой вверх.
+const SHARE_ICON = '<svg class="share-ic" width="18" height="20" viewBox="0 0 18 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 7H3.5v11h11V7H12M9 12.5V1.5M5.8 4.6L9 1.4l3.2 3.2"/></svg>';
+// Chrome, Edge, Samsung Internet и другие на Android и компьютере присылают
+// событие beforeinstallprompt — тогда показываем свою кнопку «Установить».
+// Safari на iPhone такого события не знает: там кнопка открывает подсказку.
+const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIos = /iphone|ipad|ipod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+let installEvent = null;
+if ('serviceWorker' in navigator && window.isSecureContext) {
+    window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
+}
+window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    installEvent = e;
+    $('install').hidden = false;
+});
+window.addEventListener('appinstalled', () => { installEvent = null; $('install').hidden = true; });
+if (isIos && !standalone) $('install').hidden = false;
+$('install').addEventListener('click', async () => {
+    if (installEvent) {
+        installEvent.prompt();
+        const choice = await installEvent.userChoice.catch(() => null);
+        if (choice && choice.outcome === 'accepted') $('install').hidden = true;
+        installEvent = null;
+        return;
+    }
+    $('ios-modal').hidden = false;
+});
+$('ios-close').addEventListener('click', () => { $('ios-modal').hidden = true; });
+$('ios-modal').addEventListener('click', e => { if (e.target.id === 'ios-modal') $('ios-modal').hidden = true; });
 
 // ---------- старт ----------
 applyLang();

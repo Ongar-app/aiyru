@@ -5,6 +5,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Aiyru Media Downloader</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <link rel="apple-touch-icon" href="/assets/icon-180.png">
+    <meta name="theme-color" content="#653728">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Aiyru">
     <style>
         @font-face { font-family: 'Lora'; src: url('/assets/lora-bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
         @font-face { font-family: 'Commissioner'; src: url('/assets/commissioner-regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
@@ -31,6 +38,7 @@
         /* ---------- шапка ---------- */
         .top { position: sticky; top: 0; z-index: 20; box-shadow: 0 2px 8px rgba(60, 30, 15, .25); }
         .top-line { height: 3px; background: var(--gold); }
+        @media (display-mode: standalone) { .top { padding-top: env(safe-area-inset-top); background: var(--brown); } }
         .bar { background: linear-gradient(180deg, #70402F 0%, var(--brown) 55%, #5C3123 100%); color: #FFF5EA;
                display: flex; align-items: center; gap: 18px; padding: 8px 24px; min-height: 68px; }
         .band { height: 13px; /* ≈ 3,5 мм */ background: linear-gradient(180deg, #9C7D3F 0%, var(--gold-dark) 45%, #7A602D 100%);
@@ -48,6 +56,11 @@
         .clock { flex-direction: column; align-items: flex-end; gap: 0; line-height: 1.15; }
         .clock .time { font-size: 22px; font-weight: 500; letter-spacing: .03em; color: #FFF5EA; }
         .clock .date { font-size: 13px; color: #E9D7B8; }
+        .install { display: inline-flex; align-items: center; gap: 7px; background: var(--gold-mid); color: var(--brown-deep); border: none;
+                   border-radius: 6px; padding: 7px 12px; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+        .install:hover { background: var(--gold); }
+        .install[hidden] { display: none; }
+        .share-ic { display: inline-block; vertical-align: -3px; color: #0A84FF; }
         .langs { display: flex; border: 1px solid rgba(212, 180, 110, .7); border-radius: 6px; overflow: hidden; }
         .langs button { background: transparent; color: #E9D7B8; border: none; padding: 7px 11px; font-size: 14px; font-weight: 500; cursor: pointer; }
         .langs button + button { border-left: 1px solid rgba(212, 180, 110, .5); }
@@ -177,6 +190,10 @@
             <div class="hdr-sep" id="wx-sep" hidden></div>
             <div class="hdr-item clock"><div class="time" id="time">00:00</div><div class="date" id="date"></div></div>
             <div class="hdr-sep"></div>
+            <button type="button" class="install" id="install" data-i18n-title="installHint" hidden>
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="1.5" width="8" height="13" rx="1.6"/><path d="M8 4.5v5M5.8 7.5L8 9.7l2.2-2.2"/></svg>
+                <span data-i18n="install"></span>
+            </button>
             <div class="langs" role="group" aria-label="Language">
                 <button type="button" data-lang="kk">KZ</button><button type="button" data-lang="ru">RU</button><button type="button" data-lang="en">EN</button>
             </div>
@@ -270,6 +287,14 @@
                 <button type="button" class="btn btn-main" id="offer-accept" disabled data-i18n="accept"></button>
                 <button type="button" class="btn btn-plain" id="offer-close" data-i18n="close"></button>
             </div>
+        </div>
+    </div>
+
+    <div class="modal" id="ios-modal" hidden>
+        <div class="modal-box doc" role="dialog" aria-modal="true" style="max-width: 460px">
+            <div class="modal-head"><h2 data-i18n="iosTitle"></h2></div>
+            <div class="modal-body"><p class="para" id="ios-steps"></p></div>
+            <div class="modal-foot"><button type="button" class="btn btn-plain" id="ios-close" data-i18n="close"></button></div>
         </div>
     </div>
 
