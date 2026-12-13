@@ -91,8 +91,12 @@
         .lead { color: var(--muted); margin: 6px 0 0; }
         .card { background: #fff; padding: 24px; border-radius: 10px; margin-top: 22px; border: 1px solid #EDE3D3; box-shadow: 0 1px 3px rgba(60, 30, 15, .06); }
         .row { display: flex; gap: 10px; flex-wrap: wrap; }
-        input[type=url] { flex: 1 1 360px; padding: 12px 14px; font-size: 16px; border: 1px solid #D8C9B0; border-radius: 8px; background: #FFFDF9; }
+        .url-box { flex: 1 1 360px; position: relative; display: flex; }
+        input[type=url] { flex: 1 1 auto; min-width: 0; padding: 12px 42px 12px 14px; font-size: 16px; border: 1px solid #D8C9B0; border-radius: 8px; background: #FFFDF9; }
         input[type=url]:focus { outline: 2px solid var(--gold-mid); border-color: transparent; }
+        .url-clear { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border: none; border-radius: 50%; background: transparent; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; display: none; align-items: center; justify-content: center; padding: 0; }
+        .url-clear:hover { background: #F1E8DA; color: var(--brown); }
+        .url-clear.on { display: flex; }
         .btn { padding: 12px 22px; font-size: 16px; font-weight: 600; border-radius: 8px; cursor: pointer; border: none; display: inline-flex; align-items: center; gap: 8px; }
         .btn-main { color: #FFF5EA; background: var(--brown); }
         .btn-main:hover { background: var(--brown-deep); }
@@ -207,7 +211,10 @@
                     <div class="card">
                         <form id="form">
                             <div class="row">
-                                <input id="url" type="url" required data-i18n-ph="placeholder" autocomplete="off">
+                                <div class="url-box">
+                                    <input id="url" type="url" required data-i18n-ph="placeholder" autocomplete="off">
+                                    <button id="url-clear" class="url-clear" type="button" data-i18n-title="clear">×</button>
+                                </div>
                                 <button id="go" class="btn btn-main" type="submit"><span id="go-lock">🔒</span><span id="go-text" data-i18n="download"></span></button>
                                 <button id="offer-btn" class="btn btn-offer" type="button"><span id="offer-ic">📜</span><span id="offer-text"></span></button>
                             </div>

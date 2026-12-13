@@ -21,6 +21,7 @@ function applyLang() {
     document.documentElement.lang = LANG === 'kk' ? 'kk' : LANG;
     document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
     document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+    document.querySelectorAll('[data-i18n-title]').forEach(el => { el.title = t(el.dataset.i18nTitle); el.setAttribute('aria-label', el.title); });
     document.querySelectorAll('.langs button').forEach(b => b.classList.toggle('on', b.dataset.lang === LANG));
     document.querySelectorAll('ul.services .tag').forEach(el => { el.textContent = t(el.parentElement.classList.contains('ok') ? 'works' : 'soon'); });
     document.title = 'Aiyru ' + t('titleRest');
@@ -359,6 +360,18 @@ result.addEventListener('click', (e) => {
     const jb = e.target.closest('button.job');
     if (jb && !jb.disabled) runJob(jb);
 });
+
+// Крестик в поле ссылки: виден, когда там что-то есть, и очищает поле.
+const urlInput = $('url');
+const urlClear = $('url-clear');
+const syncClear = () => urlClear.classList.toggle('on', urlInput.value !== '');
+urlInput.addEventListener('input', syncClear);
+urlClear.addEventListener('click', () => {
+    urlInput.value = '';
+    syncClear();
+    urlInput.focus();
+});
+syncClear();
 
 form.addEventListener('submit', async (e) => {
     e.preventDefault();
