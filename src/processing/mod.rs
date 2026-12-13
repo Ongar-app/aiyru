@@ -27,6 +27,7 @@ pub async fn process_request(
 
     let host = parsed.host.as_str();
     let pattern_match = &parsed.pattern_match;
+    tracing::info!("запрос: сервис {}, {:?}", host, pattern_match);
 
     // Проверка поддержки сервиса
     if !config.enabled_services.contains(host) {
@@ -81,6 +82,23 @@ pub async fn process_request(
                 config,
             ).await
         }
+        "instagram" => Ok(services::instagram::instagram_handler(
+            pattern_match.get("postId").map(|s| s.as_str()),
+            pattern_match.get("shareId").map(|s| s.as_str()),
+            pattern_match.contains_key("storyId"),
+            is_audio_only,
+        ).await),
+        "tiktok" => Ok(services::tiktok::tiktok_handler(
+            pattern_match.get("postId").map(|s| s.as_str()),
+            pattern_match.get("shortLink").map(|s| s.as_str()),
+            is_audio_only,
+        ).await),
+        "vk" => Ok(services::vk::vk_handler(
+            pattern_match.get("ownerId").map(|s| s.as_str()).unwrap_or(""),
+            pattern_match.get("videoId").map(|s| s.as_str()).unwrap_or(""),
+            pattern_match.get("accessKey").map(|s| s.as_str()),
+            video_quality,
+        ).await),
         _ => {
             Ok(json!({ "error": "fetch.empty" }))
         }
