@@ -14,6 +14,8 @@ use tracing_subscriber::EnvFilter;
 pub struct AppState {
     pub config: Arc<RwLock<Config>>,
     pub start_time: i64,
+    /// Установлен ли ffmpeg (нужен, чтобы склеивать видео и звук).
+    pub ffmpeg: bool,
 }
 
 #[tokio::main]
@@ -40,9 +42,20 @@ async fn main() {
     }
 
     let start_time = chrono::Utc::now().timestamp_millis();
+    let ffmpeg = routes::merge::ffmpeg_available().await;
+    if ffmpeg {
+        tracing::info!("ffmpeg найден: видео и звук будут склеиваться в один файл");
+    } else {
+        tracing::warn!(
+            "ffmpeg не найден ({}): видео со звуком будет только в обычном качестве. \
+             Установите ffmpeg (Windows: winget install Gyan.FFmpeg) и перезапустите Aiyru",
+            routes::merge::ffmpeg_path()
+        );
+    }
     let state = Arc::new(AppState {
         config: Arc::new(RwLock::new(config.clone())),
         start_time,
+        ffmpeg,
     });
 
     let cors = CorsLayer::very_permissive();
@@ -52,6 +65,7 @@ async fn main() {
         .route("/", post(routes::main_handler))
         .route("/session", post(routes::session_handler))
         .route("/tunnel", get(routes::tunnel_handler))
+        .route("/merge", get(routes::merge::merge_handler))
         .layer(cors)
         .layer(RequestBodyLimitLayer::new(1024))
         .with_state(state.clone());
