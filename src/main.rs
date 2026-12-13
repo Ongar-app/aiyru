@@ -69,7 +69,8 @@ async fn main() {
         .route("/merge/status", get(routes::merge::status_handler))
         .route("/merge/file", get(routes::merge::file_handler))
         .layer(cors)
-        .layer(RequestBodyLimitLayer::new(1024))
+        // Ссылки YouTube длинные (до 2–3 КБ каждая), а в задании склейки их две.
+        .layer(RequestBodyLimitLayer::new(64 * 1024))
         .with_state(state.clone());
 
     let addr = format!("{}:{}", config.listen_address, config.api_port);
