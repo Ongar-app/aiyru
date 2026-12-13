@@ -27,7 +27,9 @@ pub fn extract(url: &str) -> Option<ParsedUrl> {
         .map(|s| s.filter(|p| !p.is_empty()).collect())
         .unwrap_or_default();
 
-    let found = if host == "instagram.com" || host == "ddinstagram.com" || host == "m.instagram.com" {
+    let found = if is_facebook_host(host) {
+        extract_facebook(host, &parsed, &segments).map(|pm| ("facebook", pm))
+    } else if host == "instagram.com" || host == "ddinstagram.com" || host == "m.instagram.com" {
         extract_instagram(&segments).map(|pm| ("instagram", pm))
     } else if host == "tiktok.com" || host.ends_with(".tiktok.com") {
         extract_tiktok(host, &segments).map(|pm| ("tiktok", pm))
@@ -37,6 +39,35 @@ pub fn extract(url: &str) -> Option<ParsedUrl> {
         None
     };
     found.map(|(h, pm)| ParsedUrl { host: h.to_string(), pattern_match: pm })
+}
+
+fn is_facebook_host(host: &str) -> bool {
+    matches!(host, "facebook.com" | "m.facebook.com" | "web.facebook.com" | "fb.watch" | "fb.com")
+}
+
+/// facebook.com/reel/ID, /USER/videos/ID, /USER/videos/TEXT/ID, /watch/?v=ID, /video.php?v=ID,
+/// /share/v/ID, /share/r/ID, fb.watch/SHORT.
+fn extract_facebook(host: &str, url: &reqwest::Url, seg: &[&str]) -> Option<HashMap<String, String>> {
+    let numeric = |s: &str| !s.is_empty() && s.len() <= 20 && s.chars().all(|c| c.is_ascii_digit());
+    if host == "fb.watch" {
+        return seg.first().filter(|s| is_code(s)).map(|s| one("shortLink", s));
+    }
+    let v = url.query_pairs().find(|(k, _)| k == "v").map(|(_, v)| v.into_owned());
+    match seg {
+        ["reel", id, ..] if numeric(id) => Some(one("id", id)),
+        ["share", kind @ ("v" | "r"), id, ..] if is_code(id) => {
+            let mut pm = one("id", id);
+            pm.insert("shareType".into(), kind.to_string());
+            Some(pm)
+        }
+        [_user, "videos", .., id] if numeric(id) => Some(one("id", id)),
+        ["watch", ..] | ["video.php"] => v.filter(|v| numeric(v)).map(|v| {
+            let mut pm = one("id", &v);
+            pm.insert("watch".into(), "1".into());
+            pm
+        }),
+        _ => None,
+    }
 }
 
 fn one(key: &str, value: &str) -> HashMap<String, String> {
@@ -188,6 +219,24 @@ mod tests {
     fn get(u: &str, key: &str) -> (String, String) {
         let p = extract(u).expect(u);
         (p.host.clone(), p.pattern_match.get(key).cloned().unwrap_or_default())
+    }
+
+    #[test]
+    fn facebook_links() {
+        for u in [
+            "https://www.facebook.com/reel/1234567890123",
+            "https://www.facebook.com/someone/videos/1234567890123/",
+            "https://m.facebook.com/someone/videos/some-title/1234567890123",
+            "https://www.facebook.com/watch/?v=1234567890123",
+            "https://web.facebook.com/video.php?v=1234567890123",
+        ] {
+            assert_eq!(get(u, "id"), ("facebook".into(), "1234567890123".into()), "{}", u);
+        }
+        let p = extract("https://www.facebook.com/share/v/1AbCdEf9/").unwrap();
+        assert_eq!(p.pattern_match["shareType"], "v");
+        assert_eq!(p.pattern_match["id"], "1AbCdEf9");
+        assert_eq!(get("https://fb.watch/abcDEF123/", "shortLink").1, "abcDEF123");
+        assert!(extract("https://www.facebook.com/someone").is_none());
     }
 
     #[test]

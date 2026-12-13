@@ -7,6 +7,10 @@ pub fn testers() -> HashMap<&'static str, Box<dyn Fn(&HashMap<String, String>) -
         p.get("id").map_or(false, |v| v.len() <= 11)
     }));
 
+    map.insert("facebook", Box::new(|p| {
+        p.get("id").map_or(false, |v| v.len() <= 20) || p.get("shortLink").map_or(false, |v| v.len() <= 20)
+    }));
+
     map.insert("instagram", Box::new(|p| {
         p.get("postId").map_or(false, |v| v.len() <= 48)
             || p.get("shareId").map_or(false, |v| v.len() <= 16)
