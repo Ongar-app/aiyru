@@ -115,6 +115,8 @@ struct Format {
     bitrate: Option<u64>,
     width: Option<u32>,
     height: Option<u32>,
+    #[serde(rename = "contentLength")]
+    content_length: Option<String>,
     #[serde(rename = "audioQuality")]
     audio_quality: Option<String>,
 }
@@ -125,18 +127,68 @@ struct PlayabilityStatus {
     reason: Option<String>,
 }
 
-/// Пробует клиентов по очереди и возвращает первый ответ, где есть ссылки на файлы.
+/// Что удалось получить от YouTube.
+struct Fetched {
+    response: PlayerResponse,
+    /// false — прямые ссылки на файлы YouTube не отдаёт (403), нужно качать через HLS.
+    direct_ok: bool,
+}
+
+/// Проверяет, что YouTube действительно отдаёт файл, а не только его начало:
+/// без PO-токена первые 1–2 МБ приходят, а дальше 403.
+async fn probe_direct(response: &PlayerResponse) -> bool {
+    let Some(f) = response
+        .streaming_data
+        .as_ref()
+        .and_then(|d| d.adaptive_formats.as_ref())
+        .and_then(|fs| {
+            fs.iter()
+                .filter(|f| f.url.is_some())
+                .max_by_key(|f| f.content_length.as_deref().and_then(|l| l.parse::<u64>().ok()).unwrap_or(0))
+        })
+    else {
+        return false;
+    };
+    let len: u64 = f.content_length.as_deref().and_then(|l| l.parse().ok()).unwrap_or(0);
+    let offset = len * 3 / 4;
+    let Ok(http) = Client::builder()
+        .user_agent(DOWNLOAD_USER_AGENT)
+        .timeout(std::time::Duration::from_secs(15))
+        .build()
+    else {
+        return false;
+    };
+    match http
+        .get(f.url.as_deref().unwrap_or_default())
+        .header(reqwest::header::RANGE, format!("bytes={}-{}", offset, offset + 1023))
+        .send()
+        .await
+    {
+        Ok(r) => {
+            tracing::info!("youtube: проверка прямой ссылки (байт {}): HTTP {}", offset, r.status());
+            r.status().is_success()
+        }
+        Err(e) => {
+            tracing::warn!("youtube: проверка прямой ссылки не прошла: {}", e);
+            false
+        }
+    }
+}
+
+/// Пробует клиентов по очереди и возвращает первый ответ, где файлы реально скачиваются.
 /// Каждая попытка пишется в журнал, чтобы было видно, что ответил YouTube.
-async fn fetch_player(video_id: &str) -> Result<PlayerResponse, &'static str> {
+async fn fetch_player(video_id: &str) -> Result<Fetched, &'static str> {
     let mut visitor_data: Option<String> = None;
     let mut last_error = "fetch.empty";
+    // Ответ, где прямые ссылки не работают, но есть HLS: запасной вариант.
+    let mut hls_fallback: Option<PlayerResponse> = None;
 
-    // Второй проход нужен, если в первом YouTube выдал visitorData: с ним он охотнее отвечает.
-    for pass in 0..2 {
-        if pass == 1 && visitor_data.is_none() {
-            break;
-        }
-        for c in CLIENTS {
+    for c in CLIENTS {
+        // Если YouTube заподозрил робота, повторяем тем же клиентом с visitorData.
+        for attempt in 0..2 {
+            if attempt == 1 && visitor_data.is_none() {
+                break;
+            }
             let http = Client::builder()
                 .user_agent(c.user_agent)
                 .timeout(std::time::Duration::from_secs(20))
@@ -166,7 +218,7 @@ async fn fetch_player(video_id: &str) -> Result<PlayerResponse, &'static str> {
                 Err(e) => {
                     tracing::warn!("youtube[{}] {}: запрос не прошёл: {}", c.label, video_id, e);
                     last_error = "fetch.critical";
-                    continue;
+                    break;
                 }
             };
             let http_status = resp.status();
@@ -179,10 +231,11 @@ async fn fetch_player(video_id: &str) -> Result<PlayerResponse, &'static str> {
                         c.label, video_id, http_status, e, text.chars().take(300).collect::<String>()
                     );
                     last_error = "fetch.critical";
-                    continue;
+                    break;
                 }
             };
 
+            let had_visitor = visitor_data.is_some();
             if visitor_data.is_none() {
                 visitor_data = parsed.response_context.as_ref().and_then(|r| r.visitor_data.clone());
             }
@@ -197,16 +250,35 @@ async fn fetch_player(video_id: &str) -> Result<PlayerResponse, &'static str> {
                 .as_ref()
                 .map(|d| d.adaptive_formats.iter().flatten().filter(|f| f.url.is_some()).count())
                 .unwrap_or(0);
+            let has_hls = parsed.streaming_data.as_ref().map_or(false, |d| d.hls_manifest_url.is_some());
             tracing::info!(
-                "youtube[{}] {}: HTTP {}, статус {} {:?}, файлов со ссылками: {}",
-                c.label, video_id, http_status, status, reason, urls
+                "youtube[{}] {}: HTTP {}, статус {} {:?}, файлов со ссылками: {}, HLS: {}{}",
+                c.label, video_id, http_status, status, reason, urls,
+                if has_hls { "есть" } else { "нет" },
+                if had_visitor { " (с visitorData)" } else { "" }
             );
 
-            if status == "OK" && urls > 0 {
-                return Ok(parsed);
+            if status == "OK" && (urls > 0 || has_hls) {
+                if urls > 0 && probe_direct(&parsed).await {
+                    return Ok(Fetched { response: parsed, direct_ok: true });
+                }
+                tracing::warn!("youtube[{}] {}: прямые ссылки не работают", c.label, video_id);
+                if has_hls && hls_fallback.is_none() {
+                    hls_fallback = Some(parsed);
+                }
+                last_error = "youtube.blocked";
+                break;
             }
             last_error = playability_error(&status, &reason);
+            if last_error != "youtube.bot_check" || had_visitor {
+                break;
+            }
         }
+    }
+
+    if let Some(response) = hls_fallback {
+        tracing::info!("youtube {}: скачиваю через HLS", video_id);
+        return Ok(Fetched { response, direct_ok: false });
     }
     Err(last_error)
 }
@@ -241,18 +313,19 @@ pub async fn youtube_handler(
     youtube_hls: bool,
     _config: &Config,
 ) -> Result<serde_json::Value, String> {
-    let player_response = match fetch_player(video_id).await {
-        Ok(r) => r,
+    let (player_response, direct_ok) = match fetch_player(video_id).await {
+        Ok(f) => (f.response, f.direct_ok),
         Err(code) => return Ok(json!({ "error": code })),
     };
 
     let streaming_data = player_response.streaming_data.ok_or("fetch.empty")?;
 
-    // HLS режим
-    if youtube_hls && streaming_data.hls_manifest_url.is_some() {
+    // HLS: если попросили, или если прямые ссылки не работают.
+    if (youtube_hls || !direct_ok) && streaming_data.hls_manifest_url.is_some() {
+        let suffix = if is_audio_only { "_audio.m4a" } else { ".mp4" };
         return Ok(json!({
             "urls": streaming_data.hls_manifest_url,
-            "filename": format!("youtube_{}.mp4", video_id),
+            "filename": format!("youtube_{}{}", video_id, suffix),
             "audioFilename": format!("youtube_{}_audio", video_id),
             "isHLS": true,
             "type": "remux",

@@ -63,6 +63,13 @@ const PAGE: &str = r#"<!DOCTYPE html>
         .dl { display: inline-block; margin: 10px 10px 0 0; padding: 10px 18px; background: #16a34a; color: white; text-decoration: none; border-radius: 8px; font-weight: 600; }
         .dl:hover { background: #15803d; }
         .meta { color: #64748b; font-size: 14px; }
+        .progress { margin-top: 12px; }
+        .bar { height: 10px; background: #e2e8f0; border-radius: 5px; overflow: hidden; }
+        .bar > div { height: 100%; width: 0; background: #16a34a; transition: width .5s; }
+        .bar > div.busy { background: repeating-linear-gradient(45deg, #16a34a 0 10px, #22c55e 10px 20px); background-size: 28px 28px; animation: move 1s linear infinite; }
+        @keyframes move { to { background-position: 28px 0; } }
+        .progress.failed p { color: #991b1b; }
+        button.dl { border: none; font-size: 16px; cursor: pointer; }
         code { background: #e2e8f0; padding: 1px 5px; border-radius: 4px; }
         ul.services { columns: 3; padding-left: 18px; }
         ul.services li { margin: 4px 0; }
@@ -141,6 +148,7 @@ const PAGE: &str = r#"<!DOCTYPE html>
             'error.api.content.video.region': 'Видео недоступно в вашей стране.',
             'error.api.content.video.private': 'Это закрытое видео.',
             'error.api.content.video.live': 'Прямые трансляции пока не поддерживаются.',
+            'error.api.youtube.blocked': 'YouTube не отдаёт файлы этого видео. Попробуйте через несколько минут.',
             'error.api.youtube.bot_check': 'YouTube решил, что запрос от робота. Попробуйте через пару минут или с другой сети.',
             'error.api.fetch.empty': 'Сервис не отдал файлы для этого видео.',
             'error.api.fetch.critical': 'Не удалось связаться с сервисом. Проверьте интернет и попробуйте ещё раз.',
@@ -171,11 +179,73 @@ const PAGE: &str = r#"<!DOCTYPE html>
             return button('/tunnel?url=' + encodeURIComponent(url) + '&filename=' + encodeURIComponent(filename), filename, label, false);
         }
 
-        function mergeLink(video, audio, filename, label) {
-            let href = '/merge?filename=' + encodeURIComponent(filename);
-            if (video) href += '&video=' + encodeURIComponent(video);
-            if (audio) href += '&audio=' + encodeURIComponent(audio);
-            return button(href, filename, label, true);
+        // Кнопка, которая запускает скачивание и склейку на сервере и показывает прогресс.
+        const jobs = [];
+        function jobButton(job, filename, label) {
+            job.filename = filename;
+            jobs.push(job);
+            return '<button type="button" class="dl job" data-job="' + (jobs.length - 1) + '">' + esc(label) + '</button>' +
+                '<div class="progress" hidden><div class="bar"><div></div></div><p class="meta"></p></div>';
+        }
+
+        function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' МБ'; }
+
+        async function runJob(btn) {
+            const box = btn.nextElementSibling;
+            const bar = box.querySelector('.bar > div');
+            const text = box.querySelector('p');
+            btn.disabled = true;
+            box.hidden = false;
+            text.textContent = 'Начинаю…';
+            let id;
+            try {
+                const res = await fetch('/merge/start', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(jobs[btn.dataset.job]),
+                });
+                const data = await res.json();
+                if (!data.id) throw new Error(data.error || 'Не удалось начать.');
+                id = data.id;
+            } catch (err) {
+                text.textContent = err.message || 'Сервер не отвечает.';
+                btn.disabled = false;
+                return;
+            }
+            const started = Date.now();
+            while (true) {
+                await new Promise(r => setTimeout(r, 1000));
+                let st;
+                try { st = await (await fetch('/merge/status?id=' + id)).json(); } catch (_) { continue; }
+                const secs = Math.round((Date.now() - started) / 1000);
+                if (st.stage === 'downloading') {
+                    if (st.total > 0) {
+                        const pct = Math.min(100, Math.round(st.done * 100 / st.total));
+                        bar.style.width = pct + '%';
+                        text.textContent = 'Скачано ' + mb(st.done) + ' из ' + mb(st.total) + ' (' + pct + '%)';
+                    } else {
+                        bar.style.width = '100%';
+                        bar.classList.add('busy');
+                        text.textContent = 'Скачиваю… ' + mb(st.done) + ', прошло ' + secs + ' с';
+                    }
+                } else if (st.stage === 'merging') {
+                    bar.style.width = '100%';
+                    text.textContent = 'Склеиваю видео и звук…';
+                } else if (st.stage === 'ready') {
+                    bar.style.width = '100%';
+                    bar.classList.remove('busy');
+                    text.textContent = 'Готово! Файл сохраняется в загрузки браузера.';
+                    window.location.href = '/merge/file?id=' + id;
+                    btn.disabled = false;
+                    return;
+                } else {
+                    bar.classList.remove('busy');
+                    box.classList.add('failed');
+                    text.textContent = st.error || 'Не получилось.';
+                    btn.disabled = false;
+                    return;
+                }
+            }
         }
 
         function audioName(filename) {
@@ -212,11 +282,24 @@ const PAGE: &str = r#"<!DOCTYPE html>
                 return;
             }
 
+            // YouTube отдаёт видео только плейлистом HLS: собрать его может только ffmpeg.
+            if (data.hls) {
+                const name = mode === 'audio' ? audioName(filename) : filename;
+                const label = mode === 'audio' ? 'Скачать звук' : (mode === 'mute' ? 'Скачать видео без звука' : 'Скачать видео со звуком');
+                if (FFMPEG) {
+                    show('ok', 'Готово. Скачивание длинного видео может занять несколько минут.<br>' +
+                        jobButton({ hls: urls[0], mode: mode === 'auto' ? 'video' : mode }, name, label));
+                } else {
+                    show('info', 'Для этого видео нужен ffmpeg. ' + NO_FFMPEG_HINT);
+                }
+                return;
+            }
+
             // Картинка и звук пришли отдельно.
             if (urls.length >= 2) {
                 if (FFMPEG) {
-                    show('ok', 'Готово. После нажатия программе нужно немного времени, чтобы скачать и склеить файл.<br>' +
-                        mergeLink(urls[0], urls[1], filename, 'Скачать видео со звуком'));
+                    show('ok', 'Готово. Скачивание длинного видео может занять несколько минут.<br>' +
+                        jobButton({ video: urls[0], audio: urls[1] }, filename, 'Скачать видео со звуком'));
                 } else if (data.progressive) {
                     show('info', 'Видео со звуком доступно в обычном качестве.<br>' +
                         tunnelLink(data.progressive.url, data.progressive.filename, 'Скачать видео со звуком') +
@@ -231,22 +314,17 @@ const PAGE: &str = r#"<!DOCTYPE html>
                 show('ok', 'Готово.<br>' + tunnelLink(urls[0], filename, 'Скачать фото'));
             } else if (mode === 'audio') {
                 const name = audioName(filename);
-                show('ok', 'Готово.<br>' + (FFMPEG ? mergeLink(null, urls[0], name, 'Скачать звук') : tunnelLink(urls[0], name, 'Скачать звук')));
+                show('ok', 'Готово.<br>' + (FFMPEG ? jobButton({ audio: urls[0] }, name, 'Скачать звук') : tunnelLink(urls[0], name, 'Скачать звук')));
             } else if (mode === 'mute') {
-                show('ok', 'Готово.<br>' + (FFMPEG ? mergeLink(urls[0], null, filename, 'Скачать видео без звука') : tunnelLink(urls[0], filename, 'Скачать видео без звука')));
+                show('ok', 'Готово.<br>' + (FFMPEG ? jobButton({ video: urls[0] }, filename, 'Скачать видео без звука') : tunnelLink(urls[0], filename, 'Скачать видео без звука')));
             } else {
                 show('ok', 'Готово.<br>' + tunnelLink(urls[0], filename, 'Скачать видео'));
             }
         }
 
         result.addEventListener('click', (e) => {
-            const a = e.target.closest('a.dl');
-            if (a && a.dataset.slow) {
-                const note = document.createElement('p');
-                note.className = 'meta';
-                note.textContent = 'Скачиваю и склеиваю… Файл появится в загрузках браузера, когда будет готов.';
-                a.after(note);
-            }
+            const btn = e.target.closest('button.job');
+            if (btn && !btn.disabled) runJob(btn);
         });
 
         form.addEventListener('submit', async (e) => {

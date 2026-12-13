@@ -3,18 +3,31 @@
 //! YouTube отдаёт картинку и звук отдельными «потоковыми» файлами (DASH).
 //! Многие плееры такие файлы не открывают, поэтому здесь они скачиваются
 //! во временную папку и перепаковываются ffmpeg без перекодирования.
+//!
+//! Длинное видео качается и склеивается минутами, поэтому работа идёт в фоне:
+//! POST /merge/start  → { id }
+//! GET  /merge/status?id=… → этап и прогресс
+//! GET  /merge/file?id=…   → готовый файл
 
 use axum::{
     extract::Query,
     http::{header, StatusCode},
-    response::{IntoResponse, Response},
+    response::{IntoResponse, Json, Response},
 };
 use futures_util::StreamExt;
+use serde::Deserialize;
+use serde_json::json;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
 use super::{attachment, source};
+
+/// Сколько держать готовый, но не забранный файл.
+const JOB_TTL: Duration = Duration::from_secs(60 * 60);
 
 /// Путь к ffmpeg: переменная FFMPEG_PATH или просто "ffmpeg" из PATH.
 pub fn ffmpeg_path() -> String {
@@ -42,65 +55,113 @@ impl Drop for TempDir {
     }
 }
 
-async fn download_to(url: &str, path: &Path) -> Result<(), String> {
-    let src = source::open(url).await.map_err(|c| format!("источник ответил {}", c))?;
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    Downloading,
+    Merging,
+    Ready,
+    Failed,
+}
+
+struct Job {
+    stage: Stage,
+    error: Option<String>,
+    filename: String,
+    audio_only: bool,
+    out_path: PathBuf,
+    done: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+    created: Instant,
+    dir: Option<TempDir>,
+    hls: bool,
+}
+
+fn jobs() -> &'static Mutex<HashMap<String, Job>> {
+    static JOBS: OnceLock<Mutex<HashMap<String, Job>>> = OnceLock::new();
+    JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn set_stage(id: &str, stage: Stage, error: Option<String>) {
+    if let Some(job) = jobs().lock().unwrap().get_mut(id) {
+        job.stage = stage;
+        job.error = error;
+        if stage == Stage::Failed {
+            job.dir = None; // удаляем временные файлы сразу
+        }
+    }
+}
+
+async fn download_to(
+    url: &str,
+    path: &Path,
+    done: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
+) -> Result<(), String> {
+    let src = source::open(url).await.map_err(|c| format!("сервис ответил {}", c))?;
     if !src.status.is_success() {
-        return Err(format!("источник ответил {}", src.status));
+        return Err(format!("сервис ответил {}", src.status));
+    }
+    let expected = src.length;
+    if let Some(len) = expected {
+        total.fetch_add(len, Ordering::Relaxed);
     }
     let mut file = tokio::fs::File::create(path).await.map_err(|e| e.to_string())?;
     let mut body = src.body;
+    let mut got: u64 = 0;
     while let Some(chunk) = body.next().await {
         let chunk = chunk.map_err(|e| e.to_string())?;
         file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        got += chunk.len() as u64;
+        done.fetch_add(chunk.len() as u64, Ordering::Relaxed);
     }
     file.flush().await.map_err(|e| e.to_string())?;
+    if let Some(len) = expected {
+        if got != len {
+            return Err(format!("скачалось {} байт из {}", got, len));
+        }
+    }
     Ok(())
 }
 
-fn fail(status: StatusCode, msg: &str) -> Response {
-    (status, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], msg.to_string()).into_response()
-}
+async fn run_job(id: String, video: Option<String>, audio: Option<String>, dir: PathBuf) {
+    let (done, total, filename, out_path) = {
+        let map = jobs().lock().unwrap();
+        let Some(j) = map.get(&id) else { return };
+        (j.done.clone(), j.total.clone(), j.filename.clone(), j.out_path.clone())
+    };
+    let v_path = dir.join("video");
+    let a_path = dir.join("audio");
 
-// GET /merge?video=...&audio=...&filename=...
-// Можно передать только video или только audio: тогда файл просто перепаковывается.
-pub async fn merge_handler(Query(params): Query<HashMap<String, String>>) -> Response {
-    let video = params.get("video").filter(|s| !s.is_empty());
-    let audio = params.get("audio").filter(|s| !s.is_empty());
-    if video.is_none() && audio.is_none() {
-        return fail(StatusCode::BAD_REQUEST, "нет ссылок");
-    }
-    let filename = params.get("filename").cloned().unwrap_or_else(|| {
-        if video.is_some() { "video.mp4".into() } else { "audio.m4a".into() }
-    });
-    let audio_only = video.is_none();
-
-    let dir = TempDir(std::env::temp_dir().join(format!("aiyru-{}", nanoid::nanoid!(10))));
-    if let Err(e) = tokio::fs::create_dir_all(&dir.0).await {
-        tracing::error!("merge: не создать временную папку: {}", e);
-        return fail(StatusCode::INTERNAL_SERVER_ERROR, "не удалось создать временную папку");
-    }
-    let v_path = dir.0.join("video");
-    let a_path = dir.0.join("audio");
-    let out_path = dir.0.join(if audio_only { "out.m4a" } else { "out.mp4" });
-
-    tracing::info!("merge: скачиваю {}", filename);
+    tracing::info!("merge[{}]: скачиваю {}", id, filename);
     let v_job = async {
-        match video {
-            Some(u) => download_to(u, &v_path).await,
+        match &video {
+            Some(u) => download_to(u, &v_path, done.clone(), total.clone())
+                .await
+                .map_err(|e| format!("видео: {}", e)),
             None => Ok(()),
         }
     };
     let a_job = async {
-        match audio {
-            Some(u) => download_to(u, &a_path).await,
+        match &audio {
+            Some(u) => download_to(u, &a_path, done.clone(), total.clone())
+                .await
+                .map_err(|e| format!("звук: {}", e)),
             None => Ok(()),
         }
     };
     if let Err(e) = tokio::try_join!(v_job, a_job) {
-        tracing::warn!("merge: скачивание не удалось: {}", e);
-        return fail(StatusCode::BAD_GATEWAY, "не удалось скачать файл с сервиса");
+        tracing::warn!("merge[{}]: скачивание не удалось: {}", id, e);
+        let msg = if e.contains("403") {
+            "YouTube перестал отдавать файл (ответ 403). Попробуйте ещё раз через минуту.".to_string()
+        } else {
+            format!("Не удалось скачать файл: {}", e)
+        };
+        set_stage(&id, Stage::Failed, Some(msg));
+        return;
     }
 
+    set_stage(&id, Stage::Merging, None);
+    tracing::info!("merge[{}]: склеиваю {}", id, filename);
     let mut cmd = tokio::process::Command::new(ffmpeg_path());
     cmd.arg("-hide_banner").arg("-loglevel").arg("error").arg("-y");
     if video.is_some() {
@@ -119,29 +180,196 @@ pub async fn merge_handler(Query(params): Query<HashMap<String, String>>) -> Res
     }
     cmd.args(["-c", "copy", "-movflags", "+faststart"]).arg(&out_path);
 
-    tracing::info!("merge: склеиваю {}", filename);
-    let output = match cmd.output().await {
-        Ok(o) => o,
+    match cmd.output().await {
         Err(e) => {
-            tracing::error!("merge: ffmpeg не запускается ({}): {}", ffmpeg_path(), e);
-            return fail(StatusCode::NOT_IMPLEMENTED, "ffmpeg не установлен");
+            tracing::error!("merge[{}]: ffmpeg не запускается ({}): {}", id, ffmpeg_path(), e);
+            set_stage(&id, Stage::Failed, Some("ffmpeg не установлен.".into()));
         }
+        Ok(o) if !o.status.success() => {
+            tracing::warn!("merge[{}]: ffmpeg ошибка: {}", id, String::from_utf8_lossy(&o.stderr));
+            set_stage(&id, Stage::Failed, Some("ffmpeg не смог склеить файл.".into()));
+        }
+        Ok(_) => {
+            // Исходники больше не нужны, оставляем только результат.
+            let _ = tokio::fs::remove_file(&v_path).await;
+            let _ = tokio::fs::remove_file(&a_path).await;
+            tracing::info!("merge[{}]: готово {}", id, filename);
+            set_stage(&id, Stage::Ready, None);
+        }
+    }
+}
+
+/// Плейлист HLS берём только с серверов YouTube и только по https.
+async fn is_youtube_hls(url: &str) -> bool {
+    let Ok(u) = reqwest::Url::parse(url) else { return false };
+    let host_ok = u.host_str().map_or(false, |h| {
+        h == "youtube.com" || h.ends_with(".youtube.com") || h.ends_with(".googlevideo.com")
+    });
+    u.scheme() == "https" && host_ok && super::safe_url::check(url).await.is_ok()
+}
+
+async fn run_hls_job(id: String, url: String, mode: String) {
+    let (filename, out_path) = {
+        let map = jobs().lock().unwrap();
+        let Some(j) = map.get(&id) else { return };
+        (j.filename.clone(), j.out_path.clone())
     };
-    if !output.status.success() {
-        tracing::warn!("merge: ffmpeg ошибка: {}", String::from_utf8_lossy(&output.stderr));
-        return fail(StatusCode::INTERNAL_SERVER_ERROR, "ffmpeg не смог склеить файл");
+    tracing::info!("merge[{}]: скачиваю через HLS {}", id, filename);
+
+    let mut cmd = tokio::process::Command::new(ffmpeg_path());
+    cmd.arg("-hide_banner").arg("-loglevel").arg("error").arg("-y")
+        .arg("-user_agent").arg(crate::processing::services::youtube::DOWNLOAD_USER_AGENT)
+        .arg("-i").arg(&url);
+    match mode.as_str() {
+        "audio" => { cmd.arg("-vn"); }
+        "mute" => { cmd.arg("-an"); }
+        _ => {}
+    }
+    cmd.args(["-c", "copy", "-movflags", "+faststart"]).arg(&out_path);
+
+    match cmd.output().await {
+        Err(e) => {
+            tracing::error!("merge[{}]: ffmpeg не запускается ({}): {}", id, ffmpeg_path(), e);
+            set_stage(&id, Stage::Failed, Some("ffmpeg не установлен.".into()));
+        }
+        Ok(o) if !o.status.success() => {
+            let err = String::from_utf8_lossy(&o.stderr).to_string();
+            tracing::warn!("merge[{}]: ffmpeg ошибка: {}", id, err);
+            let msg = if err.contains("403") {
+                "YouTube не отдал части видео (ответ 403). Попробуйте ещё раз через минуту."
+            } else {
+                "ffmpeg не смог скачать видео."
+            };
+            set_stage(&id, Stage::Failed, Some(msg.into()));
+        }
+        Ok(_) => {
+            tracing::info!("merge[{}]: готово {}", id, filename);
+            set_stage(&id, Stage::Ready, None);
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct StartRequest {
+    video: Option<String>,
+    audio: Option<String>,
+    /// Плейлист HLS: тогда ffmpeg сам скачивает и склеивает части.
+    hls: Option<String>,
+    /// Для HLS: "video" (по умолчанию), "audio" или "mute".
+    mode: Option<String>,
+    filename: Option<String>,
+}
+
+// POST /merge/start
+pub async fn start_handler(Json(req): Json<StartRequest>) -> Response {
+    let video = req.video.filter(|s| !s.is_empty());
+    let audio = req.audio.filter(|s| !s.is_empty());
+    let hls = req.hls.filter(|s| !s.is_empty());
+    if video.is_none() && audio.is_none() && hls.is_none() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Нет ссылок." }))).into_response();
+    }
+    let mode = req.mode.unwrap_or_else(|| "video".into());
+    if let Some(u) = &hls {
+        if !is_youtube_hls(u).await {
+            return (StatusCode::FORBIDDEN, Json(json!({ "error": "Такой плейлист не поддерживается." }))).into_response();
+        }
+    }
+    let audio_only = if hls.is_some() { mode == "audio" } else { video.is_none() };
+    let filename = req.filename.unwrap_or_else(|| {
+        if audio_only { "audio.m4a".into() } else { "video.mp4".into() }
+    });
+
+    let id = nanoid::nanoid!(12);
+    let dir = std::env::temp_dir().join(format!("aiyru-{}", id));
+    if let Err(e) = tokio::fs::create_dir_all(&dir).await {
+        tracing::error!("merge: не создать временную папку: {}", e);
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Не удалось создать временную папку." })))
+            .into_response();
     }
 
-    let file = match tokio::fs::File::open(&out_path).await {
+    {
+        let mut map = jobs().lock().unwrap();
+        // Убираем старые задания, которые никто не забрал.
+        map.retain(|_, j| j.created.elapsed() < JOB_TTL);
+        map.insert(
+            id.clone(),
+            Job {
+                stage: Stage::Downloading,
+                error: None,
+                filename,
+                audio_only,
+                out_path: dir.join(if audio_only { "out.m4a" } else { "out.mp4" }),
+                done: Arc::new(AtomicU64::new(0)),
+                total: Arc::new(AtomicU64::new(0)),
+                created: Instant::now(),
+                dir: Some(TempDir(dir.clone())),
+                hls: hls.is_some(),
+            },
+        );
+    }
+    match hls {
+        Some(u) => tokio::spawn(run_hls_job(id.clone(), u, mode)),
+        None => tokio::spawn(run_job(id.clone(), video, audio, dir)),
+    };
+    Json(json!({ "id": id })).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct IdQuery {
+    id: String,
+}
+
+// GET /merge/status?id=…
+pub async fn status_handler(Query(q): Query<IdQuery>) -> Response {
+    let map = jobs().lock().unwrap();
+    let Some(j) = map.get(&q.id) else {
+        return (StatusCode::NOT_FOUND, Json(json!({ "stage": "failed", "error": "Задание не найдено. Начните заново." })))
+            .into_response();
+    };
+    let stage = match j.stage {
+        Stage::Downloading => "downloading",
+        Stage::Merging => "merging",
+        Stage::Ready => "ready",
+        Stage::Failed => "failed",
+    };
+    // Для HLS размер заранее не известен: показываем, сколько уже записано.
+    let done = if j.hls && j.stage == Stage::Downloading {
+        std::fs::metadata(&j.out_path).map(|m| m.len()).unwrap_or(0)
+    } else {
+        j.done.load(Ordering::Relaxed)
+    };
+    Json(json!({
+        "stage": stage,
+        "done": done,
+        "total": j.total.load(Ordering::Relaxed),
+        "error": j.error,
+    }))
+    .into_response()
+}
+
+// GET /merge/file?id=…
+pub async fn file_handler(Query(q): Query<IdQuery>) -> Response {
+    // Забираем задание: после отдачи файла папка удалится вместе с ним.
+    let job = {
+        let mut map = jobs().lock().unwrap();
+        match map.get(&q.id) {
+            Some(j) if j.stage == Stage::Ready => map.remove(&q.id),
+            _ => None,
+        }
+    };
+    let Some(mut job) = job else {
+        return (StatusCode::NOT_FOUND, "Файл не готов или уже скачан.").into_response();
+    };
+    let file = match tokio::fs::File::open(&job.out_path).await {
         Ok(f) => f,
-        Err(_) => return fail(StatusCode::INTERNAL_SERVER_ERROR, "файл не получился"),
+        Err(_) => return (StatusCode::INTERNAL_SERVER_ERROR, "Файл не найден.").into_response(),
     };
     let len = file.metadata().await.map(|m| m.len()).ok();
-    tracing::info!("merge: готово {} ({} байт)", filename, len.unwrap_or(0));
+    let dir = job.dir.take();
 
     // Папка удаляется, когда файл отдан целиком (или скачивание прервано).
     let stream = tokio_util::io::ReaderStream::new(file);
-    let body = futures_util::stream::unfold((stream, Some(dir)), |(mut s, d)| async move {
+    let body = futures_util::stream::unfold((stream, dir), |(mut s, d)| async move {
         match s.next().await {
             Some(item) => Some((item, (s, d))),
             None => {
@@ -154,11 +382,11 @@ pub async fn merge_handler(Query(params): Query<HashMap<String, String>>) -> Res
 
     let mut builder = Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, if audio_only { "audio/mp4" } else { "video/mp4" });
+        .header(header::CONTENT_TYPE, if job.audio_only { "audio/mp4" } else { "video/mp4" });
     if let Some(len) = len {
         builder = builder.header(header::CONTENT_LENGTH, len);
     }
-    if let Some(cd) = attachment(&filename) {
+    if let Some(cd) = attachment(&job.filename) {
         builder = builder.header(header::CONTENT_DISPOSITION, cd);
     }
     match builder.body(axum::body::Body::from_stream(body)) {

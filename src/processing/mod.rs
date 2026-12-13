@@ -107,6 +107,7 @@ pub async fn process_request(
     match result {
         Ok(r) => {
             let progressive = r.get("progressive").cloned().filter(|p| !p.is_null());
+            let is_hls = r.get("isHLS").and_then(|v| v.as_bool()).unwrap_or(false);
             let input = MatchActionInput {
                 r,
                 host: host.to_string(),
@@ -121,6 +122,11 @@ pub async fn process_request(
                 local_processing: local_processing.to_string(),
             };
             let mut out = match_action(input);
+            if let (true, Some(obj)) = (is_hls, out.as_object_mut()) {
+                if obj.get("status").and_then(|s| s.as_str()) == Some("tunnel") {
+                    obj.insert("hls".into(), json!(true));
+                }
+            }
             if let (Some(p), Some(obj)) = (progressive, out.as_object_mut()) {
                 if obj.get("status").and_then(|s| s.as_str()) != Some("error") {
                     obj.insert("progressive".into(), p);
