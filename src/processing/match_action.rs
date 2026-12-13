@@ -26,6 +26,14 @@ pub fn match_action(input: MatchActionInput) -> Value {
         });
     }
 
+    // Несколько файлов (карусель Instagram, фото-пост TikTok): отдаём списком.
+    if let Some(picker) = r.get("picker").and_then(|p| p.as_array()).filter(|p| !p.is_empty()) {
+        return json!({
+            "status": "picker",
+            "picker": picker,
+        });
+    }
+
     let urls = r.get("urls").cloned().unwrap_or(json!([]));
     let filename = r.get("filename").and_then(|v| v.as_str()).unwrap_or("video.mp4");
     let is_hls = r.get("isHLS").and_then(|v| v.as_bool()).unwrap_or(false);
@@ -50,7 +58,7 @@ pub fn match_action(input: MatchActionInput) -> Value {
     let (response_type, params) = match action {
         "audio" => {
             // Сервисы без поддержки аудио
-            let audio_ignore = ["facebook", "instagram", "tumblr", "pinterest", "streamable", "snapchat", "twitch"];
+            let audio_ignore = ["facebook", "tumblr", "pinterest", "streamable", "snapchat", "twitch"];
             if audio_ignore.contains(&host) {
                 return json!({
                     "status": "error",

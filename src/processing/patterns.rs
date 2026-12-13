@@ -7,5 +7,19 @@ pub fn testers() -> HashMap<&'static str, Box<dyn Fn(&HashMap<String, String>) -
         p.get("id").map_or(false, |v| v.len() <= 11)
     }));
 
+    map.insert("instagram", Box::new(|p| {
+        p.get("postId").map_or(false, |v| v.len() <= 48)
+            || p.get("shareId").map_or(false, |v| v.len() <= 16)
+            || (p.get("username").map_or(false, |v| v.len() <= 30) && p.get("storyId").map_or(false, |v| v.len() <= 24))
+    }));
+
+    map.insert("tiktok", Box::new(|p| {
+        p.get("postId").map_or(false, |v| v.len() <= 21) || p.get("shortLink").map_or(false, |v| v.len() <= 21)
+    }));
+
+    map.insert("vk", Box::new(|p| {
+        p.get("ownerId").map_or(false, |v| v.len() <= 13) && p.get("videoId").map_or(false, |v| v.len() <= 12)
+    }));
+
     map
 }
