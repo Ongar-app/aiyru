@@ -1,5 +1,5 @@
 /// Сервисы, для которых уже есть рабочий код скачивания.
-const WORKING_SERVICES: &[&str] = &["instagram", "tiktok", "vk", "youtube"];
+const WORKING_SERVICES: &[&str] = &["facebook", "instagram", "tiktok", "vk", "youtube"];
 
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -91,7 +91,7 @@ const PAGE: &str = r#"<!DOCTYPE html>
         <div class="card">
             <form id="form">
                 <div class="row">
-                    <input id="url" type="url" required placeholder="Ссылка на YouTube, Instagram, TikTok или VK" autocomplete="off">
+                    <input id="url" type="url" required placeholder="Вставьте ссылку на видео или пост" autocomplete="off">
                     <button id="go" type="submit">Скачать</button>
                 </div>
                 <div class="options">
@@ -132,7 +132,7 @@ const PAGE: &str = r#"<!DOCTYPE html>
 
         const ERRORS = {
             'error.api.link.missing': 'Вставьте ссылку.',
-            'error.api.link.invalid': 'Не удалось распознать ссылку. Сейчас поддерживаются YouTube, Instagram, TikTok и VK.',
+            'error.api.link.invalid': 'Не удалось распознать ссылку. Список сервисов, которые уже работают, ниже на странице.',
             'error.api.link.unsupported': 'Такой тип ссылки пока не поддерживается.',
             'error.api.service.unsupported': 'Этот сервис отключён.',
             'error.api.service.audio_not_supported': 'Для этого сервиса нельзя скачать только звук.',
@@ -143,6 +143,7 @@ const PAGE: &str = r#"<!DOCTYPE html>
             'error.api.fetch.short_link': 'Не удалось открыть короткую ссылку. Откройте её в браузере и вставьте полную ссылку.',
             'error.api.fetch.fail': 'Сайт ответил не так, как ожидалось. Посмотрите окно, где запущен Aiyru: там написано, что именно он ответил.',
             'error.api.instagram.blocked': 'Instagram не отдал пост. Он может быть закрытым или 18+, или Instagram временно не пускает гостей. Попробуйте позже; подробности в окне, где запущен Aiyru.',
+            'error.api.facebook.login': 'Facebook не показывает это видео без входа в аккаунт. Скорее всего, оно закрытое.',
             'error.api.instagram.story': 'Истории Instagram без входа в аккаунт скачать нельзя.',
             'error.api.content.video.age': 'Видео с ограничением по возрасту, без входа в аккаунт его не скачать.',
             'error.api.content.video.region': 'Видео недоступно в вашей стране.',

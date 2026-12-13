@@ -82,6 +82,12 @@ pub async fn process_request(
                 config,
             ).await
         }
+        "facebook" => Ok(services::facebook::facebook_handler(
+            pattern_match.get("id").map(|s| s.as_str()),
+            pattern_match.get("shareType").map(|s| s.as_str()),
+            pattern_match.get("shortLink").map(|s| s.as_str()),
+            pattern_match.contains_key("watch"),
+        ).await),
         "instagram" => Ok(services::instagram::instagram_handler(
             pattern_match.get("postId").map(|s| s.as_str()),
             pattern_match.get("shareId").map(|s| s.as_str()),
