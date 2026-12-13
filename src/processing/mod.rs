@@ -82,6 +82,23 @@ pub async fn process_request(
                 config,
             ).await
         }
+        "bilibili" => Ok(services::bilibili::bilibili_handler(
+            pattern_match.get("comId").map(|s| s.as_str()),
+            pattern_match.get("tvId").map(|s| s.as_str()),
+            pattern_match.get("comShortLink").map(|s| s.as_str()),
+            pattern_match.get("partId").map(|s| s.as_str()),
+            video_quality,
+        ).await),
+        "bluesky" => Ok(services::bluesky::bluesky_handler(
+            pattern_match.get("user").map(|s| s.as_str()).unwrap_or(""),
+            pattern_match.get("post").map(|s| s.as_str()).unwrap_or(""),
+            video_quality,
+            is_audio_only,
+        ).await),
+        "dailymotion" => Ok(services::dailymotion::dailymotion_handler(
+            pattern_match.get("id").map(|s| s.as_str()).unwrap_or(""),
+            video_quality,
+        ).await),
         "facebook" => Ok(services::facebook::facebook_handler(
             pattern_match.get("id").map(|s| s.as_str()),
             pattern_match.get("shareType").map(|s| s.as_str()),

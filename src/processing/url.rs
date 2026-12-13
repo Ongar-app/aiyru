@@ -27,7 +27,20 @@ pub fn extract(url: &str) -> Option<ParsedUrl> {
         .map(|s| s.filter(|p| !p.is_empty()).collect())
         .unwrap_or_default();
 
-    let found = if is_facebook_host(host) {
+    let found = if matches!(host, "bilibili.com" | "m.bilibili.com" | "b23.tv" | "bilibili.tv") {
+        extract_bilibili(host, &parsed, &segments).map(|pm| ("bilibili", pm))
+    } else if host == "bsky.app" {
+        match segments.as_slice() {
+            ["profile", user, "post", post, ..] if is_code(post) && user.len() <= 253 => {
+                let mut pm = one("user", user);
+                pm.insert("post".into(), post.to_string());
+                Some(("bluesky", pm))
+            }
+            _ => None,
+        }
+    } else if matches!(host, "dailymotion.com" | "dai.ly" | "geo.dailymotion.com") {
+        extract_dailymotion(host, &parsed, &segments).map(|pm| ("dailymotion", pm))
+    } else if is_facebook_host(host) {
         extract_facebook(host, &parsed, &segments).map(|pm| ("facebook", pm))
     } else if host == "instagram.com" || host == "ddinstagram.com" || host == "m.instagram.com" {
         extract_instagram(&segments).map(|pm| ("instagram", pm))
@@ -39,6 +52,49 @@ pub fn extract(url: &str) -> Option<ParsedUrl> {
         None
     };
     found.map(|(h, pm)| ParsedUrl { host: h.to_string(), pattern_match: pm })
+}
+
+/// bilibili.com/video/BV.., ?p=2, b23.tv/SHORT, bilibili.tv/en/video/ID.
+fn extract_bilibili(host: &str, url: &reqwest::Url, seg: &[&str]) -> Option<HashMap<String, String>> {
+    if host == "b23.tv" {
+        return seg.first().filter(|s| is_code(s)).map(|s| one("comShortLink", s));
+    }
+    if host == "bilibili.tv" {
+        let id = match seg {
+            [_, "video", id, ..] | ["video", id, ..] => *id,
+            _ => return None,
+        };
+        return id.chars().all(|c| c.is_ascii_digit()).then(|| one("tvId", id));
+    }
+    match seg {
+        ["video", id, ..] if is_code(id) => {
+            let mut pm = one("comId", id);
+            if let Some((_, p)) = url.query_pairs().find(|(k, _)| k == "p") {
+                if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() {
+                    pm.insert("partId".into(), p.into_owned());
+                }
+            }
+            Some(pm)
+        }
+        _ => None,
+    }
+}
+
+/// dailymotion.com/video/xID, /embed/video/xID, dai.ly/xID, geo.dailymotion.com/player.html?video=xID.
+fn extract_dailymotion(host: &str, url: &reqwest::Url, seg: &[&str]) -> Option<HashMap<String, String>> {
+    let id = if host == "dai.ly" {
+        seg.first().map(|s| s.to_string())
+    } else if host == "geo.dailymotion.com" {
+        url.query_pairs().find(|(k, _)| k == "video").map(|(_, v)| v.into_owned())
+    } else {
+        match seg {
+            ["video", id, ..] | ["embed", "video", id, ..] => Some(id.to_string()),
+            _ => None,
+        }
+    }?;
+    // Номер видео идёт до первого "_" (дальше может быть название).
+    let id = id.split('_').next()?.to_string();
+    (is_code(&id) && id.len() <= 20).then(|| one("id", &id))
 }
 
 fn is_facebook_host(host: &str) -> bool {
@@ -219,6 +275,19 @@ mod tests {
     fn get(u: &str, key: &str) -> (String, String) {
         let p = extract(u).expect(u);
         (p.host.clone(), p.pattern_match.get(key).cloned().unwrap_or_default())
+    }
+
+    #[test]
+    fn bilibili_bluesky_dailymotion_links() {
+        let p = extract("https://www.bilibili.com/video/BV1xx411c7mD/?p=2&spm=1").unwrap();
+        assert_eq!((p.host.as_str(), p.pattern_match["comId"].as_str(), p.pattern_match["partId"].as_str()), ("bilibili", "BV1xx411c7mD", "2"));
+        assert_eq!(get("https://b23.tv/AbC12", "comShortLink"), ("bilibili".into(), "AbC12".into()));
+        assert_eq!(get("https://www.bilibili.tv/en/video/2009839870", "tvId").1, "2009839870");
+        let p = extract("https://bsky.app/profile/someone.bsky.social/post/3l2abcxyz").unwrap();
+        assert_eq!((p.host.as_str(), p.pattern_match["user"].as_str(), p.pattern_match["post"].as_str()), ("bluesky", "someone.bsky.social", "3l2abcxyz"));
+        assert_eq!(get("https://www.dailymotion.com/video/x8abcd1", "id"), ("dailymotion".into(), "x8abcd1".into()));
+        assert_eq!(get("https://dai.ly/x8abcd1", "id").1, "x8abcd1");
+        assert_eq!(get("https://www.dailymotion.com/embed/video/x8abcd1_title", "id").1, "x8abcd1");
     }
 
     #[test]
