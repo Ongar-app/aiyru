@@ -178,8 +178,9 @@ pub async fn vk_handler(owner_id: &str, video_id: &str, access_key: Option<&str>
     tracing::info!("vk {}: «{}», файлы: {}", id, video["title"].as_str().unwrap_or(""), names.join(", "));
 
     let Some((res, url)) = pick_quality(files, quality) else {
-        if files.get("external").is_some() {
-            tracing::warn!("vk {}: это видео с другого сайта (external), VK его не хранит", id);
+        if let Some(ext) = files.get("external") {
+            tracing::warn!("vk {}: это видео с другого сайта (external), VK его не хранит. Оригинал: {}", id, ext);
+            return json!({ "error": "content.video.external" });
         }
         return json!({ "error": "fetch.empty" });
     };
