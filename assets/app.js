@@ -1,0 +1,397 @@
+// ---------- язык ----------
+let LANG = localStorage.getItem('aiyru.lang');
+const qLang = new URLSearchParams(location.search).get('lang');
+if (qLang && I18N[qLang]) LANG = qLang;
+if (!I18N[LANG]) LANG = 'ru';
+
+function t(key, ...args) {
+    let s = I18N[LANG][key];
+    if (s === undefined) s = I18N.ru[key];
+    if (typeof s !== 'string') return s;
+    return s.replace(/\{(\d)\}/g, (_, i) => args[i]);
+}
+
+function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+const $ = id => document.getElementById(id);
+
+function applyLang() {
+    document.documentElement.lang = LANG === 'kk' ? 'kk' : LANG;
+    document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+    document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t(el.dataset.i18nPh); });
+    document.querySelectorAll('.langs button').forEach(b => b.classList.toggle('on', b.dataset.lang === LANG));
+    document.querySelectorAll('ul.services .tag').forEach(el => { el.textContent = t(el.parentElement.classList.contains('ok') ? 'works' : 'soon'); });
+    document.title = 'Aiyru ' + t('titleRest');
+    updateSideTitle();
+    updateOffer();
+    drawDocs();
+    drawClock();
+    drawWeather();
+    // Перерисовываем результат на новом языке, если не идёт скачивание.
+    if (lastRender && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode);
+}
+
+document.querySelectorAll('.langs button').forEach(b => b.addEventListener('click', () => {
+    LANG = b.dataset.lang;
+    localStorage.setItem('aiyru.lang', LANG);
+    applyLang();
+}));
+
+// ---------- дата и время ----------
+function drawClock() {
+    const now = new Date();
+    $('time').textContent = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+    let d;
+    if (LANG === 'kk') {
+        // Не во всех браузерах есть казахские названия дней и месяцев, поэтому пишем сами.
+        d = now.getFullYear() + ' жылғы ' + now.getDate() + ' ' + KK_MONTHS[now.getMonth()] + ', ' + KK_DAYS[now.getDay()];
+    } else try {
+        d = new Intl.DateTimeFormat(LOCALE[LANG], { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(now);
+    } catch (_) { d = now.toLocaleDateString(); }
+    $('date').textContent = d;
+}
+setInterval(drawClock, 5000);
+const KK_MONTHS = ['қаңтар', 'ақпан', 'наурыз', 'сәуір', 'мамыр', 'маусым', 'шілде', 'тамыз', 'қыркүйек', 'қазан', 'қараша', 'желтоқсан'];
+const KK_DAYS = ['жексенбі', 'дүйсенбі', 'сейсенбі', 'сәрсенбі', 'бейсенбі', 'жұма', 'сенбі'];
+
+// ---------- погода (как в ЦКБ: Open-Meteo через сервер) ----------
+const IC = {
+    sun: '<circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/>',
+    moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+    pcloud: '<path d="M8.5 5.5V4M3.8 7.3l1 1M13.2 7.3l-1 1"/><circle cx="8.5" cy="10" r="3"/><path d="M8 19h9a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.2A3 3 0 0 0 8 19z"/>',
+    cloud: '<path d="M7 19h10.5a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.6A3.3 3.3 0 0 0 7 19z"/>',
+    fog: '<path d="M7 13h10.5a3.5 3.5 0 0 0 0-7 5.5 5.5 0 0 0-10.6 1.4A2.8 2.8 0 0 0 7 13z"/><path d="M4 17h16M6 20.5h12"/>',
+    rain: '<path d="M7 15h10.5a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.6A3.3 3.3 0 0 0 7 15z"/><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"/>',
+    snow: '<path d="M7 14h10.5a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.6A3.3 3.3 0 0 0 7 14z"/><path d="M8 18v.01M12 17v.01M16 18v.01M10 21v.01M14 21v.01" stroke-width="2.6"/>',
+    storm: '<path d="M7 14h10.5a4 4 0 0 0 0-8 6 6 0 0 0-11.5 1.6A3.3 3.3 0 0 0 7 14z"/><path d="M12.5 15l-2.5 4h3.5l-2 4"/>',
+};
+function wxIcon(code, day) {
+    const k = code === 0 ? (day ? 'sun' : 'moon') : code <= 2 ? 'pcloud' : code === 3 ? 'cloud' : code <= 48 ? 'fog'
+        : code <= 67 || (code >= 80 && code <= 82) ? 'rain' : code <= 86 ? 'snow' : 'storm';
+    return '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + IC[k] + '</svg>';
+}
+let WX = null;
+function drawWeather() {
+    const box = $('wx'), sep = $('wx-sep');
+    if (!WX || WX.off) { box.hidden = sep.hidden = true; return; }
+    box.hidden = sep.hidden = false;
+    const city = (CITY[WX.city] && CITY[WX.city][LANG]) || WX.city || '';
+    const n = WX.now;
+    if (!n) { box.innerHTML = '<span class="wx-txt">' + esc(city) + ': ' + esc(t('wxOff')) + '</span>'; return; }
+    const sg = v => { v = Math.round(v); return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v); };
+    const text = WMO[LANG][n.code] || WMO.ru[n.code] || '';
+    box.title = city + ': ' + text + '; ' + t('feels') + ' ' + sg(n.feels) + ' °C; ' + t('hum') + ' ' + Math.round(n.hum) + ' %; ' + t('wind') + ' ' + n.wind.toFixed(1) + ' ' + t('ms') + ' (Open-Meteo)';
+    box.innerHTML = wxIcon(n.code, n.day) + '<b>' + sg(n.temp) + ' °C</b><span class="wx-txt">' + esc(city) + ', ' + esc(text) + ', ' + esc(t('wind')) + ' ' + Math.round(n.wind) + ' ' + esc(t('ms')) + '</span>';
+}
+async function loadWeather() {
+    try { WX = await (await fetch('/weather')).json(); } catch (_) { WX = null; }
+    drawWeather();
+}
+setInterval(loadWeather, 15 * 60000);
+
+// ---------- левая панель ----------
+function updateSideTitle() {
+    const closed = document.body.classList.contains('side-closed');
+    $('side-toggle').title = t(closed ? 'showPanel' : 'hidePanel');
+    $('side-toggle').setAttribute('aria-label', $('side-toggle').title);
+}
+if (localStorage.getItem('aiyru.side') === 'closed' || (localStorage.getItem('aiyru.side') === null && window.innerWidth < 700)) {
+    document.body.classList.add('side-closed');
+}
+$('side-toggle').addEventListener('click', () => {
+    const closed = document.body.classList.toggle('side-closed');
+    localStorage.setItem('aiyru.side', closed ? 'closed' : 'open');
+    updateSideTitle();
+});
+
+// ---------- разделы: главная, оферта, правообладателям ----------
+const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders' };
+function viewFromPath() {
+    if (location.pathname.startsWith('/offer')) return 'offer';
+    if (location.pathname.startsWith('/rightholders')) return 'rights';
+    return 'home';
+}
+function showView(v) {
+    for (const k of Object.keys(VIEWS)) $('view-' + k).hidden = k !== v;
+    document.querySelectorAll('.side-nav a').forEach(a => a.classList.toggle('on', a.dataset.nav === v));
+    window.scrollTo(0, 0);
+}
+document.addEventListener('click', e => {
+    const a = e.target.closest('a[data-nav]');
+    if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    const v = a.dataset.nav;
+    if (location.pathname !== VIEWS[v]) history.pushState(null, '', VIEWS[v]);
+    showView(v);
+});
+window.addEventListener('popstate', () => showView(viewFromPath()));
+
+function docHtml(sections, email) {
+    return sections.map(([h, body]) => (h ? '<h2>' + esc(h) + '</h2>' : '') +
+        '<div class="para">' + body.replace('{EMAIL}', email) + '</div>').join('');
+}
+function emailHtml() {
+    return CONTACT_EMAIL ? '<a href="mailto:' + esc(CONTACT_EMAIL) + '"><b>' + esc(CONTACT_EMAIL) + '</b></a>' : '<i>(' + esc(t('noEmail')) + ')</i>';
+}
+function drawDocs() {
+    const offer = docHtml(t('offer'), emailHtml());
+    $('offer-title').textContent = t('offerTitle');
+    $('offer-body').innerHTML = offer + '<p class="edition">' + esc(t('offerEdition')) + '</p>';
+    $('offer-page').innerHTML = '<h1 class="title" style="font-size:28px">' + esc(t('offerTitle')) + '</h1>' + offer +
+        '<p class="edition">' + esc(t('offerEdition')) + '</p>' +
+        (offerAccepted() ? '<p><b>✓ ' + esc(t('offerBtnOk')) + '</b></p>' : '<button type="button" class="btn btn-main" id="offer-page-btn">' + esc(t('accept')) + '…</button>');
+    const pb = $('offer-page-btn');
+    if (pb) pb.addEventListener('click', () => openOffer(false));
+    $('rights-page').innerHTML = '<h1 class="title" style="font-size:28px">' + esc(t('rightsTitle')) + '</h1>' + docHtml(t('rights'), emailHtml());
+}
+
+// ---------- оферта: без согласия скачать нельзя ----------
+function offerAccepted() { return localStorage.getItem('aiyru.offer') === OFFER_VERSION; }
+let pendingSubmit = false;
+function updateOffer() {
+    const ok = offerAccepted();
+    $('offer-btn').classList.toggle('ok', ok);
+    $('offer-ic').textContent = ok ? '✓' : '📜';
+    $('offer-text').textContent = t(ok ? 'offerBtnOk' : 'offerBtn');
+    $('go').classList.toggle('locked', !ok);
+    $('go-lock').hidden = ok;
+    $('offer-note').hidden = ok;
+}
+function openOffer(thenSubmit) {
+    pendingSubmit = thenSubmit;
+    $('offer-chk').checked = offerAccepted();
+    $('offer-accept').disabled = !$('offer-chk').checked;
+    $('offer-modal').hidden = false;
+    $('offer-body').scrollTop = 0;
+}
+function closeOffer() { $('offer-modal').hidden = true; pendingSubmit = false; }
+$('offer-btn').addEventListener('click', () => openOffer(false));
+$('offer-chk').addEventListener('change', () => { $('offer-accept').disabled = !$('offer-chk').checked; });
+$('offer-close').addEventListener('click', closeOffer);
+$('offer-modal').addEventListener('click', e => { if (e.target === $('offer-modal')) closeOffer(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('offer-modal').hidden) closeOffer(); });
+$('offer-accept').addEventListener('click', () => {
+    if (!$('offer-chk').checked) return;
+    localStorage.setItem('aiyru.offer', OFFER_VERSION);
+    const go = pendingSubmit;
+    closeOffer();
+    updateOffer();
+    drawDocs();
+    if (go && $('url').value.trim()) form.requestSubmit();
+});
+
+// ---------- скачивание ----------
+const form = $('form');
+const btn = $('go');
+const result = $('result');
+let lastRender = null;
+
+function show(cls, html) {
+    result.innerHTML = '<div class="msg ' + cls + '">' + html + '</div>';
+}
+
+function button(href, filename, label) {
+    return '<a class="dl" href="' + esc(href) + '" download="' + esc(filename) + '">' + esc(label) + '</a>';
+}
+
+function tunnelLink(url, filename, label) {
+    return button('/tunnel?url=' + encodeURIComponent(url) + '&filename=' + encodeURIComponent(filename), filename, label);
+}
+
+// Кнопка, которая запускает скачивание и склейку на сервере и показывает прогресс.
+const jobs = [];
+function jobButton(job, filename, label) {
+    job.filename = filename;
+    jobs.push(job);
+    return '<button type="button" class="dl job" data-job="' + (jobs.length - 1) + '">' + esc(label) + '</button>' +
+        '<div class="progress" hidden><div class="bar-p"><div></div></div><p class="meta"></p></div>';
+}
+
+function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' ' + t('mb'); }
+
+async function runJob(jb) {
+    const box = jb.nextElementSibling;
+    const bar = box.querySelector('.bar-p > div');
+    const text = box.querySelector('p');
+    jb.disabled = true;
+    box.hidden = false;
+    text.textContent = t('pStart');
+    let id;
+    try {
+        const res = await fetch('/merge/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(jobs[jb.dataset.job]),
+        });
+        const raw = await res.text();
+        let data;
+        try { data = JSON.parse(raw); } catch (_) {
+            console.error('merge/start:', res.status, raw);
+            throw new Error(t('pServerErr', res.status));
+        }
+        if (!data.id) throw new Error(data.error || t('pCantStart'));
+        id = data.id;
+    } catch (err) {
+        text.textContent = err.message || t('serverDown');
+        jb.disabled = false;
+        return;
+    }
+    const started = Date.now();
+    while (true) {
+        await new Promise(r => setTimeout(r, 1000));
+        let st;
+        try { st = await (await fetch('/merge/status?id=' + id)).json(); } catch (_) { continue; }
+        const secs = Math.round((Date.now() - started) / 1000);
+        if (st.stage === 'downloading') {
+            if (st.total > 0) {
+                const pct = Math.min(100, Math.round(st.done * 100 / st.total));
+                bar.style.width = pct + '%';
+                text.textContent = t('pOf', mb(st.done), mb(st.total), pct);
+            } else {
+                bar.style.width = '100%';
+                bar.classList.add('busy');
+                text.textContent = t('pBusy', mb(st.done), secs);
+            }
+        } else if (st.stage === 'merging') {
+            bar.style.width = '100%';
+            text.textContent = t('pMerge');
+        } else if (st.stage === 'ready') {
+            bar.style.width = '100%';
+            bar.classList.remove('busy');
+            text.textContent = t('pDone');
+            window.location.href = '/merge/file?id=' + id;
+            jb.disabled = false;
+            return;
+        } else {
+            bar.classList.remove('busy');
+            box.classList.add('failed');
+            text.textContent = st.error || t('pFail');
+            jb.disabled = false;
+            return;
+        }
+    }
+}
+
+function audioName(filename) {
+    return filename.replace(/\.[^.]+$/, '') + '.m4a';
+}
+
+function isPhoto(filename) {
+    return /\.(jpe?g|png|webp|heic|gif)$/i.test(filename);
+}
+
+function render(data, mode) {
+    lastRender = { data, mode };
+    jobs.length = 0;
+    if (!data || data.status === 'error') {
+        const code = data && data.error && data.error.code;
+        show('error', esc(t('err')[code] || I18N.ru.err[code] || (t('errPrefix') + (code || t('errUnknown')))));
+        return;
+    }
+
+    if (data.audioOnly) mode = 'audio';
+
+    // В посте несколько файлов: по кнопке на каждый.
+    if (data.status === 'picker' && Array.isArray(data.picker)) {
+        const kinds = t('kind');
+        const buttons = data.picker.map((item, i) =>
+            tunnelLink(item.url, item.filename || ('file_' + (i + 1)),
+                (kinds[item.type] || kinds.file) + ' ' + (i + 1))).join('');
+        show('ok', esc(t('picker')) + '<br>' + buttons);
+        return;
+    }
+    const filename = data.filename || (data.output && data.output.filename) || 'file';
+    let urls = data.url !== undefined ? data.url : data.tunnel;
+    if (!Array.isArray(urls)) urls = [urls];
+    urls = urls.filter(Boolean);
+    if (urls.length === 0) {
+        show('error', esc(t('noFiles')));
+        return;
+    }
+
+    // YouTube отдаёт видео только плейлистом HLS: собрать его может только ffmpeg.
+    if (data.hls) {
+        const name = mode === 'audio' ? audioName(filename) : filename;
+        const label = t(mode === 'audio' ? 'dlAudio' : (mode === 'mute' ? 'dlMute' : 'dlVideoAudio'));
+        if (FFMPEG) {
+            show('ok', esc(t('readyLong')) + '<br>' +
+                jobButton({ hls: urls[0], mode: mode === 'auto' ? 'video' : mode }, name, label));
+        } else {
+            show('info', esc(t('needFfmpeg')) + ' ' + t('noFfmpeg'));
+        }
+        return;
+    }
+
+    // Картинка и звук пришли отдельно.
+    if (urls.length >= 2) {
+        if (FFMPEG) {
+            show('ok', esc(t('readyLong')) + '<br>' +
+                jobButton({ video: urls[0], audio: urls[1] }, filename, t('dlVideoAudio')));
+        } else if (data.progressive) {
+            show('info', esc(t('progressive')) + '<br>' +
+                tunnelLink(data.progressive.url, data.progressive.filename, t('dlVideoAudio')) +
+                '<p class="meta">' + t('noFfmpeg') + '</p>');
+        } else {
+            show('info', t('noFfmpeg'));
+        }
+        return;
+    }
+
+    const ready = esc(t('ready')) + '<br>';
+    if (isPhoto(filename)) {
+        show('ok', ready + tunnelLink(urls[0], filename, t('dlPhoto')));
+    } else if (/\.mp3$/i.test(filename)) {
+        // Сервис отдал сразу музыку (mp3): склеивать нечего.
+        show('ok', ready + tunnelLink(urls[0], filename, t('dlAudio')));
+    } else if (mode === 'audio') {
+        const name = audioName(filename);
+        show('ok', ready + (FFMPEG ? jobButton({ audio: urls[0] }, name, t('dlAudio')) : tunnelLink(urls[0], name, t('dlAudio'))));
+    } else if (mode === 'mute') {
+        show('ok', ready + (FFMPEG ? jobButton({ video: urls[0] }, filename, t('dlMute')) : tunnelLink(urls[0], filename, t('dlMute'))));
+    } else {
+        show('ok', ready + tunnelLink(urls[0], filename, t('dlVideo')));
+    }
+}
+
+result.addEventListener('click', (e) => {
+    const jb = e.target.closest('button.job');
+    if (jb && !jb.disabled) runJob(jb);
+});
+
+form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!offerAccepted()) { openOffer(true); return; }
+    const url = $('url').value.trim();
+    if (!url) { lastRender = null; show('error', esc(t('err')['error.api.link.missing'])); return; }
+    const mode = form.querySelector('input[name=mode]:checked').value;
+    btn.disabled = true;
+    $('go-text').textContent = t('searching');
+    lastRender = null;
+    show('info', esc(t('getting')));
+    try {
+        const res = await fetch('/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            body: JSON.stringify({
+                url: url,
+                downloadMode: mode,
+                videoQuality: $('quality').value,
+            }),
+        });
+        let data = null;
+        try { data = await res.json(); } catch (_) {}
+        render(data, mode);
+    } catch (err) {
+        show('error', esc(t('serverDown')));
+    } finally {
+        btn.disabled = false;
+        $('go-text').textContent = t('download');
+    }
+});
+
+// ---------- старт ----------
+applyLang();
+showView(viewFromPath());
+loadWeather();

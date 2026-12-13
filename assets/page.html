@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Aiyru Media Downloader</title>
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+    <style>
+        @font-face { font-family: 'Lora'; src: url('/assets/lora-bold.woff2') format('woff2'); font-weight: 700; font-display: swap; }
+        @font-face { font-family: 'Commissioner'; src: url('/assets/commissioner-regular.woff2') format('woff2'); font-weight: 400; font-display: swap; }
+        @font-face { font-family: 'Commissioner'; src: url('/assets/commissioner-medium.woff2') format('woff2'); font-weight: 500 700; font-display: swap; }
+        :root {
+            --brown: #653728;        /* как надпись фонда и alshekey.kz */
+            --brown-deep: #4A271C;
+            --gold: #D4B46E;         /* тонкая линия сверху */
+            --gold-mid: #BD9C58;     /* золото alshekey.kz */
+            --gold-dark: #8C7035;    /* толстая полоса снизу: на полтона темнее */
+            --sand: #F3E9D8;         /* левая панель */
+            --sand-line: #E2D3B8;
+            --paper: #FBF8F3;
+            --ink: #2A1A14;
+            --muted: #7A6A5E;
+            --side-w: 260px;
+        }
+        * { box-sizing: border-box; }
+        html, body { margin: 0; }
+        body { font-family: 'Commissioner', system-ui, sans-serif; background: var(--paper); color: var(--ink); font-size: 16px; }
+        a { color: var(--brown); }
+        button, input, select { font-family: inherit; }
+
+        /* ---------- шапка ---------- */
+        .top { position: sticky; top: 0; z-index: 20; box-shadow: 0 2px 8px rgba(60, 30, 15, .25); }
+        .top-line { height: 3px; background: var(--gold); }
+        .bar { background: linear-gradient(180deg, #70402F 0%, var(--brown) 55%, #5C3123 100%); color: #FFF5EA;
+               display: flex; align-items: center; gap: 18px; padding: 8px 24px; min-height: 68px; }
+        .band { height: 13px; /* ≈ 3,5 мм */ background: linear-gradient(180deg, #9C7D3F 0%, var(--gold-dark) 45%, #7A602D 100%);
+                border-top: 1px solid #5C4520; border-bottom: 1px solid #5C4520; }
+        .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; color: inherit; margin-right: auto; }
+        .brand img { width: 58px; height: 58px; display: block; }
+        .brand-name { font-family: 'Lora', Georgia, serif; font-weight: 700; font-size: 26px; letter-spacing: .04em; line-height: 1;
+                      background: linear-gradient(180deg, #F6E5B5, #D4B46E 60%, #B8964F); -webkit-background-clip: text; background-clip: text; color: transparent; }
+        .brand-sub { font-size: 13px; color: #E9D7B8; margin-top: 4px; letter-spacing: .02em; }
+        .hdr-item { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 15px; }
+        .hdr-sep { width: 1px; align-self: stretch; margin: 10px 0; background: rgba(212, 180, 110, .45); }
+        .wx svg { color: var(--gold); }
+        .wx b { font-weight: 500; font-size: 17px; }
+        .wx .wx-txt { color: #E9D7B8; }
+        .clock { flex-direction: column; align-items: flex-end; gap: 0; line-height: 1.15; }
+        .clock .time { font-size: 22px; font-weight: 500; letter-spacing: .03em; color: #FFF5EA; }
+        .clock .date { font-size: 13px; color: #E9D7B8; }
+        .langs { display: flex; border: 1px solid rgba(212, 180, 110, .7); border-radius: 6px; overflow: hidden; }
+        .langs button { background: transparent; color: #E9D7B8; border: none; padding: 7px 11px; font-size: 14px; font-weight: 500; cursor: pointer; }
+        .langs button + button { border-left: 1px solid rgba(212, 180, 110, .5); }
+        .langs button.on { background: var(--gold-mid); color: var(--brown-deep); }
+        .langs button:hover:not(.on) { background: rgba(212, 180, 110, .18); }
+
+        /* ---------- левая панель сервисов ---------- */
+        .layout { display: flex; align-items: stretch; min-height: calc(100vh - 86px); }
+        .side { position: relative; flex: 0 0 var(--side-w); width: var(--side-w); background: var(--sand);
+                border-right: 3px solid var(--gold-mid); box-shadow: inset -1px 0 0 #fff8; transition: margin-left .4s ease; }
+        .side-inner { position: sticky; top: 86px; padding: 22px 18px 24px 22px; max-height: calc(100vh - 86px); overflow-y: auto; }
+        body.side-closed .side { margin-left: calc(-1 * var(--side-w)); }
+        .side-toggle { position: absolute; top: 22px; right: -33px; width: 30px; height: 54px; z-index: 5;
+                       background: var(--gold-mid); color: var(--brown-deep); border: none; border-radius: 0 8px 8px 0; cursor: pointer;
+                       display: flex; align-items: center; justify-content: center; box-shadow: 2px 1px 4px rgba(60, 30, 15, .2); }
+        .side-toggle svg { transition: transform .4s ease; }
+        body.side-closed .side-toggle svg { transform: rotate(180deg); }
+        .side-toggle:hover { background: var(--gold); }
+        .side h2 { font-family: 'Lora', Georgia, serif; font-size: 19px; color: var(--brown); margin: 0 0 4px; }
+        .side .count { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+        ul.services { list-style: none; padding: 0; margin: 0; }
+        ul.services li { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-bottom: 1px solid var(--sand-line); font-size: 15px; }
+        ul.services li:last-child { border-bottom: none; }
+        ul.services li::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--gold-mid); flex: none; }
+        ul.services li.soon { color: var(--muted); }
+        ul.services li.soon::before { background: #CDBFA8; }
+        .tag { margin-left: auto; font-size: 11px; padding: 1px 7px; border-radius: 8px; background: #E7D7B6; color: var(--brown); }
+        li.soon .tag { background: #ECE4D6; color: var(--muted); }
+        .side-nav { margin-top: 20px; padding-top: 14px; border-top: 2px solid var(--gold-mid); display: flex; flex-direction: column; gap: 6px; }
+        .side-nav a { text-decoration: none; color: var(--brown); font-weight: 500; padding: 4px 8px; border-radius: 5px; }
+        .side-nav a:hover, .side-nav a.on { background: #E7D7B6; }
+
+        /* ---------- основная часть ---------- */
+        main { flex: 1 1 auto; min-width: 0; padding: 34px 48px 30px 60px; }
+        .wrap { max-width: 900px; margin: 0 auto; }
+        h1.title { font-family: 'Lora', Georgia, serif; font-weight: 700; font-size: 36px; color: var(--brown); margin: 0; letter-spacing: .01em; }
+        h1.title .gold { background: linear-gradient(180deg, #C9A961, #8C7035); -webkit-background-clip: text; background-clip: text; color: transparent; }
+        .ornament { display: flex; align-items: center; gap: 10px; margin: 12px 0 8px; color: var(--gold-mid); }
+        .ornament::before, .ornament::after { content: ""; height: 2px; background: linear-gradient(90deg, var(--gold-mid), transparent); flex: 0 0 120px; }
+        .ornament::before { background: linear-gradient(270deg, var(--gold-mid), transparent); flex-basis: 0; }
+        .lead { color: var(--muted); margin: 6px 0 0; }
+        .card { background: #fff; padding: 24px; border-radius: 10px; margin-top: 22px; border: 1px solid #EDE3D3; box-shadow: 0 1px 3px rgba(60, 30, 15, .06); }
+        .row { display: flex; gap: 10px; flex-wrap: wrap; }
+        input[type=url] { flex: 1 1 360px; padding: 12px 14px; font-size: 16px; border: 1px solid #D8C9B0; border-radius: 8px; background: #FFFDF9; }
+        input[type=url]:focus { outline: 2px solid var(--gold-mid); border-color: transparent; }
+        .btn { padding: 12px 22px; font-size: 16px; font-weight: 600; border-radius: 8px; cursor: pointer; border: none; display: inline-flex; align-items: center; gap: 8px; }
+        .btn-main { color: #FFF5EA; background: var(--brown); }
+        .btn-main:hover { background: var(--brown-deep); }
+        .btn-main.locked { background: #A48979; }
+        .btn-main:disabled { background: #A48979; cursor: wait; }
+        .btn-offer { color: var(--brown); background: #FFF8EA; border: 2px solid var(--gold-mid); padding: 10px 18px; }
+        .btn-offer:hover { background: #F6E9CC; }
+        .btn-offer.ok { background: var(--gold-mid); color: var(--brown-deep); }
+        .offer-note { margin-top: 10px; font-size: 14px; color: var(--brown); display: flex; gap: 6px; align-items: center; }
+        .offer-note[hidden] { display: none; }
+        .options { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 14px; font-size: 15px; }
+        .options label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+        input[type=radio], input[type=checkbox] { accent-color: var(--brown); }
+        select { padding: 6px 8px; font-size: 15px; border-radius: 6px; border: 1px solid #D8C9B0; background: #FFFDF9; }
+        #result { margin-top: 18px; }
+        .msg { padding: 12px 14px; border-radius: 8px; }
+        .msg.error { background: #FBEEEC; color: #8A2A1E; }
+        .msg.info { background: #F6EFE3; color: #5C3123; }
+        .msg.ok { background: #F1F6EA; color: #2F5A1E; }
+        .dl { display: inline-block; margin: 10px 10px 0 0; padding: 10px 18px; background: #3F7A2A; color: white; text-decoration: none; border-radius: 8px; font-weight: 600; }
+        .dl:hover { background: #33661F; }
+        button.dl { border: none; font-size: 16px; cursor: pointer; }
+        button.dl:disabled { background: #94A38A; cursor: wait; }
+        .meta { color: var(--muted); font-size: 14px; }
+        .progress { margin-top: 12px; }
+        .bar-p { height: 10px; background: #EDE3D3; border-radius: 5px; overflow: hidden; }
+        .bar-p > div { height: 100%; width: 0; background: var(--gold-mid); transition: width .5s; }
+        .bar-p > div.busy { background: repeating-linear-gradient(45deg, var(--gold-mid) 0 10px, var(--gold) 10px 20px); background-size: 28px 28px; animation: move 1s linear infinite; }
+        @keyframes move { to { background-position: 28px 0; } }
+        .progress.failed p { color: #8A2A1E; }
+        code { background: #F1E8D9; padding: 1px 5px; border-radius: 4px; }
+        footer { margin-top: 30px; padding-top: 14px; border-top: 1px solid #E6D9C3; display: flex; gap: 16px; flex-wrap: wrap; }
+        footer a { text-decoration: none; color: var(--brown); }
+        footer a:hover { text-decoration: underline; }
+        footer .meta { margin-left: auto; }
+
+        /* ---------- оферта и правообладатели ---------- */
+        .doc h2 { font-family: 'Lora', Georgia, serif; color: var(--brown); font-size: 18px; margin: 20px 0 6px; }
+        .doc .para, .doc li { line-height: 1.55; }
+        .doc .para { margin: 0 0 12px; }
+        .doc ul, .doc ol { margin: 6px 0; padding-left: 22px; }
+        .doc .edition { color: var(--muted); font-size: 14px; }
+        .back { display: inline-block; margin-bottom: 14px; text-decoration: none; }
+        .view[hidden] { display: none; }
+
+        .modal { position: fixed; inset: 0; background: rgba(40, 20, 12, .55); display: flex; align-items: center; justify-content: center; z-index: 50; padding: 20px; }
+        .modal[hidden] { display: none; }
+        .modal-box { background: #fff; border-radius: 12px; max-width: 760px; width: 100%; max-height: calc(100vh - 40px); display: flex; flex-direction: column; overflow: hidden;
+                     border-top: 4px solid var(--gold-mid); box-shadow: 0 12px 40px rgba(0, 0, 0, .3); }
+        .modal-head { padding: 18px 24px 8px; }
+        .modal-head h2 { font-family: 'Lora', Georgia, serif; color: var(--brown); margin: 0; font-size: 22px; }
+        .modal-body { padding: 0 24px; overflow-y: auto; border-bottom: 1px solid #EDE3D3; }
+        .modal-foot { padding: 14px 24px 18px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+        .modal-foot label { display: flex; gap: 8px; align-items: center; flex: 1 1 100%; cursor: pointer; font-weight: 500; }
+        .modal-foot .btn-main:disabled { background: #C9B8AC; cursor: not-allowed; }
+        .btn-plain { background: none; border: 1px solid #D8C9B0; color: var(--brown); }
+
+        @media (max-width: 900px) {
+            .bar { flex-wrap: wrap; padding: 8px 14px; gap: 10px; }
+            .wx .wx-txt, .hdr-sep { display: none; }
+            main { padding: 24px 16px 24px 44px; }
+            :root { --side-w: 220px; }
+        }
+    </style>
+</head>
+<body>
+    <header class="top">
+        <div class="top-line"></div>
+        <div class="bar">
+            <a class="brand" href="/" data-nav="home">
+                <img src="/assets/emblem.svg" alt="">
+                <div>
+                    <div class="brand-name">AIYRU</div>
+                    <div class="brand-sub" data-i18n="tagline"></div>
+                </div>
+            </a>
+            <div class="hdr-item wx" id="wx" hidden></div>
+            <div class="hdr-sep" id="wx-sep" hidden></div>
+            <div class="hdr-item clock"><div class="time" id="time">00:00</div><div class="date" id="date"></div></div>
+            <div class="hdr-sep"></div>
+            <div class="langs" role="group" aria-label="Language">
+                <button type="button" data-lang="kk">KZ</button><button type="button" data-lang="ru">RU</button><button type="button" data-lang="en">EN</button>
+            </div>
+        </div>
+        <div class="band"></div>
+    </header>
+
+    <div class="layout">
+        <aside class="side" id="side">
+            <button type="button" class="side-toggle" id="side-toggle" data-i18n-title="hidePanel">
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"/></svg>
+            </button>
+            <div class="side-inner">
+                <h2 data-i18n="services"></h2>
+                <div class="count"><span data-i18n="servicesCount"></span> {{COUNT}}</div>
+                <ul class="services">{{SERVICES}}</ul>
+                <nav class="side-nav">
+                    <a href="/" data-nav="home" data-i18n="navHome"></a>
+                    <a href="/offer" data-nav="offer" data-i18n="navOffer"></a>
+                    <a href="/rightholders" data-nav="rights" data-i18n="navRights"></a>
+                </nav>
+            </div>
+        </aside>
+
+        <main>
+            <div class="wrap">
+                <section class="view" id="view-home">
+                    <h1 class="title"><span class="gold">Aiyru</span> <span data-i18n="titleRest"></span></h1>
+                    <div class="ornament"><svg width="18" height="18" viewBox="0 0 20 20" fill="currentColor"><path d="M10 1l2.6 6.4L19 10l-6.4 2.6L10 19l-2.6-6.4L1 10l6.4-2.6z"/></svg></div>
+                    <p class="lead" data-i18n="lead"></p>
+
+                    <div class="card">
+                        <form id="form">
+                            <div class="row">
+                                <input id="url" type="url" required data-i18n-ph="placeholder" autocomplete="off">
+                                <button id="go" class="btn btn-main" type="submit"><span id="go-lock">🔒</span><span id="go-text" data-i18n="download"></span></button>
+                                <button id="offer-btn" class="btn btn-offer" type="button"><span id="offer-ic">📜</span><span id="offer-text"></span></button>
+                            </div>
+                            <div class="offer-note" id="offer-note"><span>ⓘ</span><span data-i18n="offerNeed"></span></div>
+                            <div class="options">
+                                <label><input type="radio" name="mode" value="auto" checked> <span data-i18n="modeVideo"></span></label>
+                                <label><input type="radio" name="mode" value="audio"> <span data-i18n="modeAudio"></span></label>
+                                <label><input type="radio" name="mode" value="mute"> <span data-i18n="modeMute"></span></label>
+                                <label><span data-i18n="quality"></span>
+                                    <select id="quality">
+                                        <option value="max" data-i18n="qMax"></option>
+                                        <option value="2160">2160p</option>
+                                        <option value="1440">1440p</option>
+                                        <option value="1080" selected>1080p</option>
+                                        <option value="720">720p</option>
+                                        <option value="480">480p</option>
+                                        <option value="360">360p</option>
+                                    </select>
+                                </label>
+                            </div>
+                        </form>
+                        <div id="result"></div>
+                    </div>
+                </section>
+
+                <section class="view doc" id="view-offer" hidden>
+                    <a class="back" href="/" data-nav="home" data-i18n="back"></a>
+                    <div class="card" id="offer-page"></div>
+                </section>
+
+                <section class="view doc" id="view-rights" hidden>
+                    <a class="back" href="/" data-nav="home" data-i18n="back"></a>
+                    <div class="card" id="rights-page"></div>
+                </section>
+
+                <footer>
+                    <a href="/offer" data-nav="offer" data-i18n="navOffer"></a>
+                    <a href="/rightholders" data-nav="rights" data-i18n="navRights"></a>
+                    <span class="meta"><span data-i18n="version"></span> {{VERSION}} · {{API_URL}}</span>
+                </footer>
+            </div>
+        </main>
+    </div>
+
+    <div class="modal" id="offer-modal" hidden>
+        <div class="modal-box doc" role="dialog" aria-modal="true">
+            <div class="modal-head"><h2 id="offer-title"></h2></div>
+            <div class="modal-body" id="offer-body"></div>
+            <div class="modal-foot">
+                <label><input type="checkbox" id="offer-chk"> <span data-i18n="agreeChk"></span></label>
+                <button type="button" class="btn btn-main" id="offer-accept" disabled data-i18n="accept"></button>
+                <button type="button" class="btn btn-plain" id="offer-close" data-i18n="close"></button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const FFMPEG = {{FFMPEG}};
+        const CONTACT_EMAIL = {{CONTACT_EMAIL}};
+    </script>
+    <script>{{I18N_JS}}</script>
+    <script>{{APP_JS}}</script>
+</body>
+</html>

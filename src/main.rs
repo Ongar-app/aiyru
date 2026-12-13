@@ -43,6 +43,8 @@ async fn main() {
 
     let start_time = chrono::Utc::now().timestamp_millis();
     let ffmpeg = routes::merge::ffmpeg_available().await;
+    // Временные файлы с сервера удаляются сами: остатки прошлого запуска сразу, новые по расписанию.
+    routes::merge::start_cleanup();
     if ffmpeg {
         tracing::info!("ffmpeg найден: видео и звук будут склеиваться в один файл");
     } else {
@@ -68,6 +70,10 @@ async fn main() {
         .route("/merge/start", post(routes::merge::start_handler))
         .route("/merge/status", get(routes::merge::status_handler))
         .route("/merge/file", get(routes::merge::file_handler))
+        .route("/offer", get(routes::page_handler))
+        .route("/rightholders", get(routes::page_handler))
+        .route("/weather", get(routes::weather::weather_handler))
+        .route("/assets/:name", get(routes::assets::asset_handler))
         .layer(cors)
         // Ссылки YouTube длинные (до 2–3 КБ каждая), а в задании склейки их две.
         .layer(RequestBodyLimitLayer::new(64 * 1024))

@@ -12,6 +12,9 @@ use crate::AppState;
 mod safe_url;
 mod source;
 pub mod merge;
+pub mod assets;
+mod blocklist;
+pub mod weather;
 
 // GET / — HTML или JSON
 pub async fn root_handler(
@@ -25,12 +28,13 @@ pub async fn root_handler(
         .unwrap_or("");
 
     if accept.contains("text/html") {
-        let version = format!("0.1.0, сборка {}", env!("AIYRU_COMMIT"));
+        let version = format!("0.1.0 · {}", env!("AIYRU_COMMIT"));
         let html = ui::get_html_interface(
             &version,
             &config.api_url,
             &config.enabled_services.iter().cloned().collect::<Vec<_>>(),
             state.ffmpeg,
+            &std::env::var("CONTACT_EMAIL").unwrap_or_default(),
         );
         (
             StatusCode::OK,
@@ -57,6 +61,13 @@ pub async fn root_handler(
     }
 }
 
+// GET /offer и /rightholders — та же страница, открытая на нужном разделе.
+pub async fn page_handler(state: State<Arc<AppState>>) -> Response {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::ACCEPT, header::HeaderValue::from_static("text/html"));
+    root_handler(state, headers).await
+}
+
 // POST / — основной обработчик
 pub async fn main_handler(
     State(state): State<Arc<AppState>>,
@@ -74,6 +85,17 @@ pub async fn main_handler(
             );
         }
     };
+
+    if blocklist::is_blocked(&url) {
+        tracing::info!("ссылка в списке убранных по жалобе: {}", url);
+        return (
+            StatusCode::OK,
+            Json(json!({
+                "status": "error",
+                "error": { "code": "error.api.content.blocked" }
+            })),
+        );
+    }
 
     let config = state.config.read().await;
     let result = processing::process_request(&url, &request, &config).await;
