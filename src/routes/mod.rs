@@ -112,6 +112,7 @@ pub async fn tunnel_handler(
             }
         };
         let client = match reqwest::Client::builder()
+            .user_agent(processing::services::youtube::DOWNLOAD_USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .resolve(&host, addr)
             .connect_timeout(std::time::Duration::from_secs(15))
@@ -120,7 +121,13 @@ pub async fn tunnel_handler(
             Ok(c) => c,
             Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         };
-        let resp = match client.get(target.clone()).send().await {
+        let chunked = is_googlevideo(&target);
+        let mut request = client.get(target.clone());
+        if chunked {
+            // YouTube отдаёт файлы быстро только кусками, поэтому качаем по частям.
+            request = request.header(reqwest::header::RANGE, format!("bytes=0-{}", CHUNK_SIZE - 1));
+        }
+        let resp = match request.send().await {
             Ok(r) => r,
             Err(_) => return StatusCode::BAD_GATEWAY.into_response(),
         };
@@ -138,12 +145,22 @@ pub async fn tunnel_handler(
                 None => return StatusCode::BAD_GATEWAY.into_response(),
             }
         }
-        fetched = Some(resp);
+        fetched = Some((resp, client, target, chunked));
         break;
     }
-    let Some(response) = fetched else {
+    let Some((response, client, final_url, chunked)) = fetched else {
         return StatusCode::BAD_GATEWAY.into_response();
     };
+
+    if !response.status().is_success() {
+        tracing::warn!("tunnel: источник ответил {}", response.status());
+    }
+
+    if chunked && response.status() == StatusCode::PARTIAL_CONTENT {
+        if let Some(total) = content_range_total(&response) {
+            return chunked_response(response, client, final_url, total, params.get("filename"));
+        }
+    }
 
     let status = response.status();
     let content_type = response.headers().get(reqwest::header::CONTENT_TYPE).cloned();
@@ -165,6 +182,84 @@ pub async fn tunnel_handler(
 
     match builder.body(axum::body::Body::from_stream(response.bytes_stream())) {
         Ok(body) => body.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+const CHUNK_SIZE: u64 = 10 * 1024 * 1024;
+
+fn is_googlevideo(url: &reqwest::Url) -> bool {
+    url.host_str().map_or(false, |h| h.ends_with(".googlevideo.com"))
+}
+
+/// Достаёт полный размер файла из заголовка "Content-Range: bytes 0-99/12345".
+fn content_range_total(resp: &reqwest::Response) -> Option<u64> {
+    resp.headers()
+        .get(reqwest::header::CONTENT_RANGE)?
+        .to_str()
+        .ok()?
+        .rsplit('/')
+        .next()?
+        .parse()
+        .ok()
+}
+
+type ByteStream = std::pin::Pin<
+    Box<dyn futures_util::Stream<Item = reqwest::Result<axum::body::Bytes>> + Send>,
+>;
+
+/// Отдаёт файл целиком, по очереди скачивая его куски по CHUNK_SIZE.
+fn chunked_response(
+    first: reqwest::Response,
+    client: reqwest::Client,
+    url: reqwest::Url,
+    total: u64,
+    filename: Option<&String>,
+) -> Response {
+    use futures_util::StreamExt;
+
+    let content_type = first.headers().get(reqwest::header::CONTENT_TYPE).cloned();
+    let rest = futures_util::stream::unfold(CHUNK_SIZE.min(total), move |start| {
+        let client = client.clone();
+        let url = url.clone();
+        async move {
+            if start >= total {
+                return None;
+            }
+            let end = (start + CHUNK_SIZE).min(total) - 1;
+            let part: ByteStream = match client
+                .get(url)
+                .header(reqwest::header::RANGE, format!("bytes={}-{}", start, end))
+                .send()
+                .await
+                .and_then(|r| r.error_for_status())
+            {
+                Ok(r) => Box::pin(r.bytes_stream()),
+                Err(e) => {
+                    tracing::warn!("tunnel: кусок {}-{} не скачался: {}", start, end, e);
+                    Box::pin(futures_util::stream::once(async move { Err(e) }))
+                }
+            };
+            Some((part, end + 1))
+        }
+    })
+    .flatten();
+    let body = first.bytes_stream().chain(rest);
+
+    let mut builder = Response::builder()
+        .status(StatusCode::OK)
+        .header(reqwest::header::CONTENT_LENGTH, total);
+    if let Some(ct) = content_type {
+        builder = builder.header(reqwest::header::CONTENT_TYPE, ct);
+    }
+    if let Some(name) = filename.map(|n| safe_filename(n)).filter(|n| !n.is_empty()) {
+        builder = builder.header(
+            reqwest::header::CONTENT_DISPOSITION,
+            format!("attachment; filename=\"{}\"", name),
+        );
+    }
+    match builder.body(axum::body::Body::from_stream(body)) {
+        Ok(b) => b.into_response(),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
 }

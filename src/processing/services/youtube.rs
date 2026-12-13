@@ -1,35 +1,76 @@
 use reqwest::Client;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::config::Config;
 
-#[derive(Debug, Serialize)]
-struct PlayerRequest {
-    #[serde(rename = "videoId")]
-    video_id: String,
-    context: PlayerContext,
-    #[serde(rename = "contentCheckOk")]
-    content_check_ok: bool,
-    #[serde(rename = "racyCheckOk")]
-    racy_check_ok: bool,
+/// Клиент YouTube, от имени которого делается запрос.
+/// Значения взяты из yt-dlp: эти клиенты не требуют PO-токена и расшифровки подписи.
+struct YtClient {
+    /// Короткое имя для журнала.
+    label: &'static str,
+    name: &'static str,
+    name_id: u32,
+    version: &'static str,
+    user_agent: &'static str,
+    device_make: Option<&'static str>,
+    device_model: Option<&'static str>,
+    os_name: Option<&'static str>,
+    os_version: Option<&'static str>,
+    android_sdk: Option<u32>,
 }
 
-#[derive(Debug, Serialize)]
-struct PlayerContext {
-    client: ClientInfo,
+/// User-Agent, с которым потом скачиваются сами файлы.
+pub const DOWNLOAD_USER_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+
+const CLIENTS: &[YtClient] = &[
+    YtClient {
+        label: "visionos",
+        name: "VISIONOS",
+        name_id: 101,
+        version: "1.02",
+        user_agent: DOWNLOAD_USER_AGENT,
+        device_make: Some("Apple"),
+        device_model: Some("RealityDevice17,1"),
+        os_name: Some("visionOS"),
+        os_version: Some("26.5.23O471"),
+        android_sdk: None,
+    },
+    YtClient {
+        label: "android_vr",
+        name: "ANDROID_VR",
+        name_id: 28,
+        version: "1.65.10",
+        user_agent: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip",
+        device_make: Some("Oculus"),
+        device_model: Some("Quest 3"),
+        os_name: Some("Android"),
+        os_version: Some("12L"),
+        android_sdk: Some(32),
+    },
+];
+
+fn client_context(c: &YtClient) -> serde_json::Value {
+    let mut client = json!({
+        "clientName": c.name,
+        "clientVersion": c.version,
+        "userAgent": c.user_agent,
+        "hl": "en",
+        "gl": "US",
+    });
+    let obj = client.as_object_mut().unwrap();
+    if let Some(v) = c.device_make { obj.insert("deviceMake".into(), json!(v)); }
+    if let Some(v) = c.device_model { obj.insert("deviceModel".into(), json!(v)); }
+    if let Some(v) = c.os_name { obj.insert("osName".into(), json!(v)); }
+    if let Some(v) = c.os_version { obj.insert("osVersion".into(), json!(v)); }
+    if let Some(v) = c.android_sdk { obj.insert("androidSdkVersion".into(), json!(v)); }
+    client
 }
 
-#[derive(Debug, Serialize)]
-struct ClientInfo {
-    #[serde(rename = "clientName")]
-    client_name: String,
-    #[serde(rename = "clientVersion")]
-    client_version: String,
-    hl: String,
-    gl: String,
-    #[serde(rename = "userAgent")]
-    user_agent: String,
+#[derive(Debug, Deserialize, Default)]
+struct ResponseContext {
+    #[serde(rename = "visitorData")]
+    visitor_data: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -40,9 +81,12 @@ struct PlayerResponse {
     streaming_data: Option<StreamingData>,
     #[serde(rename = "playabilityStatus")]
     playability_status: Option<PlayabilityStatus>,
+    #[serde(rename = "responseContext", default)]
+    response_context: Option<ResponseContext>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, Default)]
+#[serde(default)]
 struct VideoDetails {
     #[serde(rename = "videoId")]
     video_id: String,
@@ -61,7 +105,8 @@ struct StreamingData {
     adaptive_formats: Option<Vec<Format>>,
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Clone, Default)]
+#[serde(default)]
 struct Format {
     itag: u32,
     url: Option<String>,
@@ -70,10 +115,6 @@ struct Format {
     bitrate: Option<u64>,
     width: Option<u32>,
     height: Option<u32>,
-    #[serde(rename = "hasVideo")]
-    has_video: Option<bool>,
-    #[serde(rename = "hasAudio")]
-    has_audio: Option<bool>,
     #[serde(rename = "audioQuality")]
     audio_quality: Option<String>,
 }
@@ -82,6 +123,112 @@ struct Format {
 struct PlayabilityStatus {
     status: String,
     reason: Option<String>,
+}
+
+/// Пробует клиентов по очереди и возвращает первый ответ, где есть ссылки на файлы.
+/// Каждая попытка пишется в журнал, чтобы было видно, что ответил YouTube.
+async fn fetch_player(video_id: &str) -> Result<PlayerResponse, &'static str> {
+    let mut visitor_data: Option<String> = None;
+    let mut last_error = "fetch.empty";
+
+    // Второй проход нужен, если в первом YouTube выдал visitorData: с ним он охотнее отвечает.
+    for pass in 0..2 {
+        if pass == 1 && visitor_data.is_none() {
+            break;
+        }
+        for c in CLIENTS {
+            let http = Client::builder()
+                .user_agent(c.user_agent)
+                .timeout(std::time::Duration::from_secs(20))
+                .build()
+                .map_err(|_| "fetch.critical")?;
+
+            let body = json!({
+                "videoId": video_id,
+                "context": { "client": client_context(c) },
+                "contentCheckOk": true,
+                "racyCheckOk": true,
+                "playbackContext": { "contentPlaybackContext": { "html5Preference": "HTML5_PREF_WANTS" } },
+            });
+
+            let mut req = http
+                .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .header("X-YouTube-Client-Name", c.name_id.to_string())
+                .header("X-YouTube-Client-Version", c.version)
+                .header("Origin", "https://www.youtube.com")
+                .json(&body);
+            if let Some(v) = &visitor_data {
+                req = req.header("X-Goog-Visitor-Id", v);
+            }
+
+            let resp = match req.send().await {
+                Ok(r) => r,
+                Err(e) => {
+                    tracing::warn!("youtube[{}] {}: запрос не прошёл: {}", c.label, video_id, e);
+                    last_error = "fetch.critical";
+                    continue;
+                }
+            };
+            let http_status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            let parsed: PlayerResponse = match serde_json::from_str(&text) {
+                Ok(p) => p,
+                Err(e) => {
+                    tracing::warn!(
+                        "youtube[{}] {}: HTTP {}, непонятный ответ ({}): {}",
+                        c.label, video_id, http_status, e, text.chars().take(300).collect::<String>()
+                    );
+                    last_error = "fetch.critical";
+                    continue;
+                }
+            };
+
+            if visitor_data.is_none() {
+                visitor_data = parsed.response_context.as_ref().and_then(|r| r.visitor_data.clone());
+            }
+
+            let (status, reason) = parsed
+                .playability_status
+                .as_ref()
+                .map(|p| (p.status.clone(), p.reason.clone().unwrap_or_default()))
+                .unwrap_or_else(|| ("NONE".into(), String::new()));
+            let urls = parsed
+                .streaming_data
+                .as_ref()
+                .map(|d| d.adaptive_formats.iter().flatten().filter(|f| f.url.is_some()).count())
+                .unwrap_or(0);
+            tracing::info!(
+                "youtube[{}] {}: HTTP {}, статус {} {:?}, файлов со ссылками: {}",
+                c.label, video_id, http_status, status, reason, urls
+            );
+
+            if status == "OK" && urls > 0 {
+                return Ok(parsed);
+            }
+            last_error = playability_error(&status, &reason);
+        }
+    }
+    Err(last_error)
+}
+
+/// Переводит ответ YouTube в код ошибки, понятный странице.
+fn playability_error(status: &str, reason: &str) -> &'static str {
+    let r = reason.to_lowercase();
+    if r.contains("bot") {
+        "youtube.bot_check"
+    } else if r.contains("age") || status == "AGE_CHECK_REQUIRED" {
+        "content.video.age"
+    } else if r.contains("country") || r.contains("region") {
+        "content.video.region"
+    } else if r.contains("private") {
+        "content.video.private"
+    } else if status == "LIVE_STREAM_OFFLINE" || r.contains("live") {
+        "content.video.live"
+    } else if status == "OK" {
+        "fetch.empty"
+    } else {
+        "content.video.unavailable"
+    }
 }
 
 pub async fn youtube_handler(
@@ -94,41 +241,10 @@ pub async fn youtube_handler(
     youtube_hls: bool,
     _config: &Config,
 ) -> Result<serde_json::Value, String> {
-    let client = Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36")
-        .build()
-        .map_err(|e| e.to_string())?;
-
-    let request_body = PlayerRequest {
-        video_id: video_id.to_string(),
-        context: PlayerContext {
-            client: ClientInfo {
-                client_name: "WEB".to_string(),
-                client_version: "2.20241202.07.00".to_string(),
-                hl: "en".to_string(),
-                gl: "US".to_string(),
-                user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36".to_string(),
-            },
-        },
-        content_check_ok: true,
-        racy_check_ok: true,
+    let player_response = match fetch_player(video_id).await {
+        Ok(r) => r,
+        Err(code) => return Ok(json!({ "error": code })),
     };
-
-    let response = client
-        .post("https://www.youtube.com/youtubei/v1/player?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8")
-        .json(&request_body)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-
-    let player_response: PlayerResponse = response.json().await.map_err(|e| e.to_string())?;
-
-    // Проверка доступности видео
-    if let Some(ref status) = player_response.playability_status {
-        if status.status != "OK" {
-            return Ok(json!({ "error": "content.video.unavailable" }));
-        }
-    }
 
     let streaming_data = player_response.streaming_data.ok_or("fetch.empty")?;
 
@@ -148,8 +264,8 @@ pub async fn youtube_handler(
     // Только аудио
     if is_audio_only {
         let audio = adaptive_formats.iter()
-            .filter(|f| f.has_audio.unwrap_or(false) && f.url.is_some())
-            .max_by_key(|f| f.bitrate.unwrap_or(0));
+            .filter(|f| f.is_audio() && f.url.is_some())
+            .max_by_key(|f| audio_rank(f));
 
         if let Some(format) = audio {
             return Ok(json!({
@@ -183,8 +299,8 @@ pub async fn youtube_handler(
     // Видео + аудио (нужен remux)
     let video = select_video(&adaptive_formats, quality, codec, container);
     let audio = adaptive_formats.iter()
-        .filter(|f| f.has_audio.unwrap_or(false) && f.url.is_some())
-        .max_by_key(|f| f.bitrate.unwrap_or(0));
+        .filter(|f| f.is_audio() && f.url.is_some())
+        .max_by_key(|f| audio_rank(f));
 
     match (video, audio) {
         (Some(v), Some(a)) => {
@@ -214,7 +330,7 @@ fn select_video(formats: &[Format], quality: &str, codec: &str, container: &str)
 
     formats
         .iter()
-        .filter(|f| f.has_video.unwrap_or(false) && f.url.is_some())
+        .filter(|f| f.is_video() && f.url.is_some())
         .filter(|f| {
             let mime = f.mime_type.as_deref().unwrap_or("");
             match codec {
@@ -233,12 +349,72 @@ fn select_video(formats: &[Format], quality: &str, codec: &str, container: &str)
             }
         })
         .filter(|f| {
-            if let Some(h) = f.height {
-                h <= target_height
-            } else {
-                true
+            // Для вертикальных видео (Shorts) качество — это меньшая сторона кадра.
+            match (f.width, f.height) {
+                (Some(w), Some(h)) => w.min(h) <= target_height,
+                (_, Some(h)) => h <= target_height,
+                _ => true,
             }
         })
         .max_by_key(|f| f.bitrate.unwrap_or(0))
         .cloned()
+}
+impl Format {
+    fn is_video(&self) -> bool {
+        self.mime_type.as_deref().map_or(false, |m| m.starts_with("video/"))
+    }
+    fn is_audio(&self) -> bool {
+        self.mime_type.as_deref().map_or(false, |m| m.starts_with("audio/"))
+    }
+}
+
+/// Сначала m4a (его понимает любой плеер), потом по битрейту.
+fn audio_rank(f: &Format) -> (bool, u64) {
+    (
+        f.mime_type.as_deref().map_or(false, |m| m.starts_with("audio/mp4")),
+        f.bitrate.unwrap_or(0),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"{
+        "responseContext": {"visitorData": "abc"},
+        "playabilityStatus": {"status": "OK"},
+        "videoDetails": {"videoId": "kJSmjHsrSpM", "title": "t", "author": "a"},
+        "streamingData": {"adaptiveFormats": [
+            {"itag": 137, "url": "https://v.googlevideo.com/1080", "mimeType": "video/mp4; codecs=\"avc1.640028\"", "bitrate": 4000000, "width": 1080, "height": 1920},
+            {"itag": 313, "url": "https://v.googlevideo.com/2160", "mimeType": "video/webm; codecs=\"vp9\"", "bitrate": 9000000, "width": 2160, "height": 3840},
+            {"itag": 136, "url": "https://v.googlevideo.com/720", "mimeType": "video/mp4; codecs=\"avc1.4d401f\"", "bitrate": 2000000, "width": 720, "height": 1280},
+            {"itag": 251, "url": "https://v.googlevideo.com/opus", "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 160000},
+            {"itag": 140, "url": "https://v.googlevideo.com/m4a", "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"", "bitrate": 130000}
+        ]}
+    }"#;
+
+    #[test]
+    fn parses_real_shaped_response() {
+        let r: PlayerResponse = serde_json::from_str(SAMPLE).unwrap();
+        assert_eq!(r.response_context.unwrap().visitor_data.as_deref(), Some("abc"));
+        let f = r.streaming_data.unwrap().adaptive_formats.unwrap();
+
+        // Вертикальное видео 1080x1920 подходит под «1080p».
+        let v = select_video(&f, "1080", "h264", "auto").unwrap();
+        assert_eq!(v.itag, 137);
+        let v = select_video(&f, "720", "h264", "auto").unwrap();
+        assert_eq!(v.itag, 136);
+
+        // Звук: предпочитаем m4a.
+        let a = f.iter().filter(|f| f.is_audio()).max_by_key(|f| audio_rank(f)).unwrap();
+        assert_eq!(a.itag, 140);
+    }
+
+    #[test]
+    fn explains_why_youtube_refused() {
+        assert_eq!(playability_error("LOGIN_REQUIRED", "Sign in to confirm you're not a bot"), "youtube.bot_check");
+        assert_eq!(playability_error("LOGIN_REQUIRED", "Sign in to confirm your age"), "content.video.age");
+        assert_eq!(playability_error("ERROR", "Video unavailable"), "content.video.unavailable");
+        assert_eq!(playability_error("UNPLAYABLE", "The uploader has not made this video available in your country"), "content.video.region");
+    }
 }
