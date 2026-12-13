@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Fast media downloader API"
 repository = "https://github.com/Ongar-app/aiyru"
+license = "AGPL-3.0-only"
 
 [dependencies]
 axum = { version = "0.7", features = ["macros"] }

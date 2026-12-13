@@ -1,0 +1,19 @@
+Aiyru
+Copyright (C) 2026 Aiyru authors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU Affero General Public License as published by the Free
+Software Foundation, version 3 (see LICENSE).
+
+This program is distributed in the hope that it will be useful, but WITHOUT
+ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
+FOR A PARTICULAR PURPOSE.
+
+Parts of this program are based on:
+
+  cobalt — https://github.com/imputnet/cobalt
+  Copyright (C) imput and cobalt contributors
+  Licensed under the GNU Affero General Public License v3.0
+
+  yt-dlp — https://github.com/yt-dlp/yt-dlp
+  Released into the public domain under the Unlicense

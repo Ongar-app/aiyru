@@ -1,0 +1,39 @@
+# Aiyru
+
+Aiyru is a small web service for downloading videos and audio from popular
+sites (YouTube, Instagram, TikTok, VK, Facebook and others). It is written in
+Rust (axum) and has a web page in Kazakh, Russian and English.
+
+## Running
+
+```
+cargo run --release
+```
+
+The service needs the `API_URL` environment variable (the address the page is
+served at). `API_PORT` defaults to 9000. `ffmpeg` must be on `PATH` to join
+separate video and audio streams.
+
+## Licence
+
+Aiyru is free software under the **GNU Affero General Public License v3.0**
+(see [LICENSE](LICENSE)). If you run a modified version of Aiyru as a network
+service, you must offer its users the source code of your version. The page
+links to this repository under “Исходный код / Бастапқы код / Source code”.
+
+## Acknowledgements
+
+The download logic of Aiyru was written by studying, and in places closely
+following, these projects. We thank their authors.
+
+- **cobalt** by imput — https://github.com/imputnet/cobalt
+  Licensed under the GNU Affero General Public License v3.0.
+  The service handlers in `src/processing/services/` follow the approach of cobalt's
+  `api/src/processing/services/`.
+- **yt-dlp** — https://github.com/yt-dlp/yt-dlp
+  Released into the public domain under the Unlicense.
+  Client settings for YouTube and the TikTok bot-check solution follow yt-dlp
+  extractors.
+
+Aiyru is an independent project and is not affiliated with or endorsed by
+cobalt, imput or yt-dlp. Site names belong to their owners.
