@@ -88,6 +88,7 @@ pub async fn process_request(
 
     match result {
         Ok(r) => {
+            let progressive = r.get("progressive").cloned().filter(|p| !p.is_null());
             let input = MatchActionInput {
                 r,
                 host: host.to_string(),
@@ -101,7 +102,13 @@ pub async fn process_request(
                 always_proxy,
                 local_processing: local_processing.to_string(),
             };
-            match_action(input)
+            let mut out = match_action(input);
+            if let (Some(p), Some(obj)) = (progressive, out.as_object_mut()) {
+                if obj.get("status").and_then(|s| s.as_str()) != Some("error") {
+                    obj.insert("progressive".into(), p);
+                }
+            }
+            out
         }
         Err(_e) => {
             json!({

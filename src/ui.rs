@@ -9,7 +9,7 @@ fn escape_html(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-pub fn get_html_interface(version: &str, api_url: &str, services: &[String]) -> String {
+pub fn get_html_interface(version: &str, api_url: &str, services: &[String], ffmpeg: bool) -> String {
     let mut sorted: Vec<&String> = services.iter().collect();
     sorted.sort();
     let services_html = sorted
@@ -29,6 +29,7 @@ pub fn get_html_interface(version: &str, api_url: &str, services: &[String]) -> 
         .replace("{{API_URL}}", &escape_html(api_url))
         .replace("{{COUNT}}", &services.len().to_string())
         .replace("{{SERVICES}}", &services_html)
+        .replace("{{FFMPEG}}", if ffmpeg { "true" } else { "false" })
 }
 
 const PAGE: &str = r#"<!DOCTYPE html>
@@ -62,6 +63,7 @@ const PAGE: &str = r#"<!DOCTYPE html>
         .dl { display: inline-block; margin: 10px 10px 0 0; padding: 10px 18px; background: #16a34a; color: white; text-decoration: none; border-radius: 8px; font-weight: 600; }
         .dl:hover { background: #15803d; }
         .meta { color: #64748b; font-size: 14px; }
+        code { background: #e2e8f0; padding: 1px 5px; border-radius: 4px; }
         ul.services { columns: 3; padding-left: 18px; }
         ul.services li { margin: 4px 0; }
         li.soon { color: #94a3b8; }
@@ -149,9 +151,24 @@ const PAGE: &str = r#"<!DOCTYPE html>
             return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         }
 
+        const FFMPEG = {{FFMPEG}};
+        const NO_FFMPEG_HINT = 'Чтобы скачивать в высоком качестве со звуком, установите ffmpeg ' +
+            '(в Windows: откройте PowerShell и выполните <code>winget install Gyan.FFmpeg</code>) и перезапустите Aiyru.';
+
+        function button(href, filename, label, slow) {
+            return '<a class="dl" href="' + esc(href) + '" download="' + esc(filename) + '"' +
+                (slow ? ' data-slow="1"' : '') + '>' + esc(label) + '</a>';
+        }
+
         function tunnelLink(url, filename, label) {
-            const href = '/tunnel?url=' + encodeURIComponent(url) + '&filename=' + encodeURIComponent(filename);
-            return '<a class="dl" href="' + esc(href) + '" download="' + esc(filename) + '">' + esc(label) + '</a>';
+            return button('/tunnel?url=' + encodeURIComponent(url) + '&filename=' + encodeURIComponent(filename), filename, label, false);
+        }
+
+        function mergeLink(video, audio, filename, label) {
+            let href = '/merge?filename=' + encodeURIComponent(filename);
+            if (video) href += '&video=' + encodeURIComponent(video);
+            if (audio) href += '&audio=' + encodeURIComponent(audio);
+            return button(href, filename, label, true);
         }
 
         function audioName(filename) {
@@ -172,16 +189,41 @@ const PAGE: &str = r#"<!DOCTYPE html>
                 show('error', 'Сервис не отдал файлы для этого видео.');
                 return;
             }
+
+            // Картинка и звук пришли отдельно.
             if (urls.length >= 2) {
-                show('info', 'YouTube отдаёт картинку и звук отдельными файлами. Скачайте оба: склейку в один файл добавим позже.<br>' +
-                    tunnelLink(urls[0], filename, 'Скачать видео') +
-                    tunnelLink(urls[1], audioName(filename), 'Скачать звук'));
+                if (FFMPEG) {
+                    show('ok', 'Готово. После нажатия программе нужно немного времени, чтобы скачать и склеить файл.<br>' +
+                        mergeLink(urls[0], urls[1], filename, 'Скачать видео со звуком'));
+                } else if (data.progressive) {
+                    show('info', 'Видео со звуком доступно в обычном качестве.<br>' +
+                        tunnelLink(data.progressive.url, data.progressive.filename, 'Скачать видео со звуком') +
+                        '<p class="meta">' + NO_FFMPEG_HINT + '</p>');
+                } else {
+                    show('info', NO_FFMPEG_HINT);
+                }
                 return;
             }
-            const label = mode === 'audio' ? 'Скачать звук' : 'Скачать файл';
-            const name = mode === 'audio' ? audioName(filename) : filename;
-            show('ok', 'Готово.<br>' + tunnelLink(urls[0], name, label));
+
+            if (mode === 'audio') {
+                const name = audioName(filename);
+                show('ok', 'Готово.<br>' + (FFMPEG ? mergeLink(null, urls[0], name, 'Скачать звук') : tunnelLink(urls[0], name, 'Скачать звук')));
+            } else if (mode === 'mute') {
+                show('ok', 'Готово.<br>' + (FFMPEG ? mergeLink(urls[0], null, filename, 'Скачать видео без звука') : tunnelLink(urls[0], filename, 'Скачать видео без звука')));
+            } else {
+                show('ok', 'Готово.<br>' + tunnelLink(urls[0], filename, 'Скачать видео'));
+            }
         }
+
+        result.addEventListener('click', (e) => {
+            const a = e.target.closest('a.dl');
+            if (a && a.dataset.slow) {
+                const note = document.createElement('p');
+                note.className = 'meta';
+                note.textContent = 'Скачиваю и склеиваю… Файл появится в загрузках браузера, когда будет готов.';
+                a.after(note);
+            }
+        });
 
         form.addEventListener('submit', async (e) => {
             e.preventDefault();

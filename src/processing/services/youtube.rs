@@ -259,6 +259,17 @@ pub async fn youtube_handler(
         }));
     }
 
+    // Обычный файл, где картинка и звук уже вместе (обычно 360p). Подходит, если нет ffmpeg.
+    let progressive = streaming_data
+        .formats
+        .iter()
+        .flatten()
+        .filter(|f| f.url.is_some() && f.mime_type.as_deref().map_or(false, |m| m.starts_with("video/mp4")))
+        .max_by_key(|f| f.bitrate.unwrap_or(0))
+        .map(|f| json!({
+            "url": f.url,
+            "filename": format!("youtube_{}_{}x{}.mp4", video_id, f.width.unwrap_or(0), f.height.unwrap_or(0)),
+        }));
     let adaptive_formats = streaming_data.adaptive_formats.unwrap_or_default();
 
     // Только аудио
@@ -311,13 +322,21 @@ pub async fn youtube_handler(
                 "filename": format!("youtube_{}_{}x{}.mp4", video_id, width, height),
                 "audioFilename": format!("youtube_{}_audio", video_id),
                 "type": "merge",
+                "progressive": progressive,
                 "fileMetadata": {
                     "title": player_response.video_details.as_ref().map(|v| v.title.clone()),
                     "artist": player_response.video_details.as_ref().map(|v| v.author.clone()),
                 },
             }))
         }
-        _ => Ok(json!({ "error": "fetch.empty" })),
+        _ => match progressive {
+            Some(p) => Ok(json!({
+                "urls": p["url"],
+                "filename": p["filename"],
+                "type": "proxy",
+            })),
+            None => Ok(json!({ "error": "fetch.empty" })),
+        },
     }
 }
 
@@ -336,7 +355,8 @@ fn select_video(formats: &[Format], quality: &str, codec: &str, container: &str)
             match codec {
                 "av1" => mime.contains("av01"),
                 "vp9" => mime.contains("vp9"),
-                _ => mime.contains("avc1") || mime.contains("mp4"),
+                // h264 (avc1) открывается любым плеером, в том числе стандартным в Windows.
+                _ => mime.contains("avc1"),
             }
         })
         .filter(|f| {
