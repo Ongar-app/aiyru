@@ -103,7 +103,7 @@ pub async fn process_request(
             };
             match_action(input)
         }
-        Err(e) => {
+        Err(_e) => {
             json!({
                 "status": "error",
                 "error": {

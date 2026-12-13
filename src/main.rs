@@ -46,7 +46,7 @@ async fn main() {
     let cors = CorsLayer::very_permissive();
 
     let app = Router::new()
-        .route("/", post(routes::root_handler))
+        .route("/", get(routes::root_handler))
         .route("/", post(routes::main_handler))
         .route("/session", post(routes::session_handler))
         .route("/tunnel", get(routes::tunnel_handler))

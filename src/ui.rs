@@ -50,6 +50,6 @@ pub fn get_html_interface(version: &str, api_url: &str, services: &[String]) -> 
         version = version,
         api_url = api_url,
         services_html = services_html,
-        count = services.len
+        count = services.len()
     )
 }
