@@ -443,9 +443,6 @@ fn is_valid_youtube_id(id: &str) -> bool {
     id.len() == 11 && id.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')
 }
 
-pub fn normalize_url(url: &str) -> String {
-    url.trim().trim_end_matches('/').to_string()
-}
 #[cfg(test)]
 mod tests {
     use super::*;

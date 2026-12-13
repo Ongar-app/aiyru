@@ -6,8 +6,6 @@ pub struct MatchActionInput {
     pub audio_format: String,
     pub is_audio_only: bool,
     pub is_audio_muted: bool,
-    pub disable_metadata: bool,
-    pub filename_style: String,
     pub convert_gif: bool,
     pub audio_bitrate: String,
     pub always_proxy: bool,

@@ -61,8 +61,6 @@ pub async fn process_request(
     let youtube_hls = params.get("youtubeHLS").and_then(|v| v.as_bool()).unwrap_or(false);
     let audio_format = params.get("audioFormat").and_then(|v| v.as_str()).unwrap_or("mp3");
     let audio_bitrate = params.get("audioBitrate").and_then(|v| v.as_str()).unwrap_or("128");
-    let disable_metadata = params.get("disableMetadata").and_then(|v| v.as_bool()).unwrap_or(false);
-    let filename_style = params.get("filenameStyle").and_then(|v| v.as_str()).unwrap_or("basic");
     let convert_gif = params.get("convertGif").and_then(|v| v.as_bool()).unwrap_or(true);
     let always_proxy = params.get("alwaysProxy").and_then(|v| v.as_bool()).unwrap_or(false);
     let local_processing = params.get("localProcessing").and_then(|v| v.as_str()).unwrap_or("disabled");
@@ -202,8 +200,6 @@ pub async fn process_request(
                 audio_format: audio_format.to_string(),
                 is_audio_only,
                 is_audio_muted,
-                disable_metadata,
-                filename_style: filename_style.to_string(),
                 convert_gif,
                 audio_bitrate: audio_bitrate.to_string(),
                 always_proxy,
