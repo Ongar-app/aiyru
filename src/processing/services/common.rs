@@ -109,3 +109,137 @@ mod tests {
         assert!(headers_for("https://a.example/2").is_empty());
     }
 }
+
+// ---------- HLS (плейлисты .m3u8) ----------
+
+/// Плейлисты HLS, которые разрешено качать через ffmpeg (их выдал сервис).
+fn hls_allowed() -> &'static Mutex<HashMap<String, Instant>> {
+    static MAP: OnceLock<Mutex<HashMap<String, Instant>>> = OnceLock::new();
+    MAP.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Разрешить скачивание плейлиста (и запомнить заголовки для него).
+pub fn allow_hls(url: &str, headers: Headers) {
+    if let Ok(mut map) = hls_allowed().lock() {
+        let now = Instant::now();
+        map.retain(|_, t| now.duration_since(*t) < KEEP_FOR);
+        map.insert(url.to_string(), now);
+    }
+    remember_headers(url, headers);
+}
+
+pub fn is_hls_allowed(url: &str) -> bool {
+    hls_allowed()
+        .lock()
+        .ok()
+        .map_or(false, |m| m.get(url).map_or(false, |t| t.elapsed() < KEEP_FOR))
+}
+
+/// Вариант качества из главного плейлиста HLS.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HlsVariant {
+    pub url: String,
+    pub bandwidth: u64,
+    pub width: u32,
+    pub height: u32,
+    pub codecs: String,
+}
+
+/// Разбирает главный плейлист HLS: строки #EXT-X-STREAM-INF и адрес под каждой.
+pub fn hls_variants(master: &str, base: &str) -> Vec<HlsVariant> {
+    let base = reqwest::Url::parse(base).ok();
+    let mut out = Vec::new();
+    let mut pending: Option<HlsVariant> = None;
+    for line in master.lines().map(|l| l.trim()) {
+        if let Some(attrs) = line.strip_prefix("#EXT-X-STREAM-INF:") {
+            let get = |name: &str| -> Option<String> {
+                let key = format!("{}=", name);
+                let mut rest = attrs;
+                loop {
+                    let pos = rest.find(&key)?;
+                    // Ключ должен стоять в начале или после запятой (BANDWIDTH, а не AVERAGE-BANDWIDTH).
+                    let ok = pos == 0 || rest.as_bytes()[pos - 1] == b',';
+                    let after = &rest[pos + key.len()..];
+                    if ok {
+                        return Some(if let Some(q) = after.strip_prefix('"') {
+                            q.split('"').next().unwrap_or("").to_string()
+                        } else {
+                            after.split(',').next().unwrap_or("").to_string()
+                        });
+                    }
+                    rest = after;
+                }
+            };
+            let (w, h) = get("RESOLUTION")
+                .and_then(|r| r.split_once('x').map(|(a, b)| (a.parse().unwrap_or(0), b.parse().unwrap_or(0))))
+                .unwrap_or((0, 0));
+            pending = Some(HlsVariant {
+                url: String::new(),
+                bandwidth: get("BANDWIDTH").and_then(|b| b.parse().ok()).unwrap_or(0),
+                width: w,
+                height: h,
+                codecs: get("CODECS").unwrap_or_default(),
+            });
+        } else if !line.is_empty() && !line.starts_with('#') {
+            if let Some(mut v) = pending.take() {
+                v.url = match &base {
+                    Some(b) => b.join(line).map(|u| u.to_string()).unwrap_or_else(|_| line.to_string()),
+                    None => line.to_string(),
+                };
+                out.push(v);
+            }
+        }
+    }
+    out
+}
+
+/// Лучший вариант не выше нужного качества (по меньшей стороне кадра).
+pub fn pick_hls(variants: &[HlsVariant], quality: &str, only_h264: bool) -> Option<HlsVariant> {
+    let limit: u32 = if quality == "max" { u32::MAX } else { quality.parse().unwrap_or(1080) };
+    let ok_codec = |v: &&HlsVariant| !only_h264 || v.codecs.is_empty() || v.codecs.contains("avc1");
+    let side = |v: &HlsVariant| if v.width > 0 && v.height > 0 { v.width.min(v.height) } else { v.height };
+    variants
+        .iter()
+        .filter(ok_codec)
+        .filter(|v| side(v) <= limit)
+        .max_by_key(|v| v.bandwidth)
+        .or_else(|| variants.iter().filter(ok_codec).min_by_key(|v| v.bandwidth))
+        .cloned()
+}
+
+#[cfg(test)]
+mod hls_tests {
+    use super::*;
+
+    #[test]
+    fn parses_master_playlist() {
+        let m = "#EXTM3U\n#EXT-X-STREAM-INF:AVERAGE-BANDWIDTH=1,BANDWIDTH=800000,RESOLUTION=640x360,CODECS=\"avc1.4d401e,mp4a.40.2\"\n360/video.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2500000,RESOLUTION=1280x720,CODECS=\"avc1.4d401f,mp4a.40.2\"\nhttps://cdn.example/720.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080,CODECS=\"hvc1,mp4a.40.2\"\n1080.m3u8\n";
+        let v = hls_variants(m, "https://site.example/hls/master.m3u8");
+        assert_eq!(v.len(), 3);
+        assert_eq!(v[0].bandwidth, 800000);
+        assert_eq!(v[0].url, "https://site.example/hls/360/video.m3u8");
+        assert_eq!(v[1].url, "https://cdn.example/720.m3u8");
+        assert_eq!(pick_hls(&v, "1080", true).unwrap().height, 720);
+        assert_eq!(pick_hls(&v, "max", false).unwrap().height, 1080);
+        assert_eq!(pick_hls(&v, "480", true).unwrap().height, 360);
+        assert_eq!(pick_hls(&v, "144", true).unwrap().height, 360);
+    }
+}
+
+/// Случайный идентификатор вида XXXXXXXX-XXXX-XXXX-XXXX-XXXXXXXXXXXX.
+pub fn random_uuid() -> String {
+    use rand::Rng;
+    let b: [u8; 16] = rand::thread_rng().gen();
+    let h: String = b.iter().map(|x| format!("{:02x}", x)).collect();
+    format!("{}-{}-{}-{}-{}", &h[0..8], &h[8..12], &h[12..16], &h[16..20], &h[20..32])
+}
+
+/// Раскодирует HTML-сущности, которые встречаются в атрибутах (&quot; &amp; и т.п.).
+pub fn html_unescape(s: &str) -> String {
+    s.replace("&quot;", "\"")
+        .replace("&#34;", "\"")
+        .replace("&#39;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}

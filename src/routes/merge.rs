@@ -205,6 +205,8 @@ async fn is_youtube_hls(url: &str) -> bool {
     let host_ok = u.host_str().map_or(false, |h| {
         h == "youtube.com" || h.ends_with(".youtube.com") || h.ends_with(".googlevideo.com")
     });
+    // Плейлисты других сервисов разрешены, если их только что выдал сам сервис.
+    let host_ok = host_ok || crate::processing::services::common::is_hls_allowed(url);
     u.scheme() == "https" && host_ok && super::safe_url::check(url).await.is_ok()
 }
 
@@ -216,10 +218,26 @@ async fn run_hls_job(id: String, url: String, mode: String) {
     };
     tracing::info!("merge[{}]: скачиваю через HLS {}", id, filename);
 
+    // Заголовки, которые попросил сервис (User-Agent, Referer).
+    let extra = crate::processing::services::common::headers_for(&url);
+    let user_agent = extra
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case("user-agent"))
+        .map(|(_, v)| v.clone())
+        .unwrap_or_else(|| crate::processing::services::youtube::DOWNLOAD_USER_AGENT.to_string());
+    let other: String = extra
+        .iter()
+        .filter(|(k, _)| !k.eq_ignore_ascii_case("user-agent"))
+        .map(|(k, v)| format!("{}: {}\r\n", k, v))
+        .collect();
+
     let mut cmd = tokio::process::Command::new(ffmpeg_path());
     cmd.arg("-hide_banner").arg("-loglevel").arg("error").arg("-y")
-        .arg("-user_agent").arg(crate::processing::services::youtube::DOWNLOAD_USER_AGENT)
-        .arg("-i").arg(&url);
+        .arg("-user_agent").arg(&user_agent);
+    if !other.is_empty() {
+        cmd.arg("-headers").arg(&other);
+    }
+    cmd.arg("-i").arg(&url);
     match mode.as_str() {
         "audio" => { cmd.arg("-vn"); }
         "mute" => { cmd.arg("-an"); }
@@ -236,7 +254,7 @@ async fn run_hls_job(id: String, url: String, mode: String) {
             let err = String::from_utf8_lossy(&o.stderr).to_string();
             tracing::warn!("merge[{}]: ffmpeg ошибка: {}", id, err);
             let msg = if err.contains("403") {
-                "YouTube не отдал части видео (ответ 403). Попробуйте ещё раз через минуту."
+                "Сервис не отдал части видео (ответ 403). Попробуйте ещё раз через минуту."
             } else {
                 "ffmpeg не смог скачать видео."
             };
