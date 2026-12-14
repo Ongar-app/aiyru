@@ -15,6 +15,7 @@ pub mod merge;
 pub mod assets;
 mod blocklist;
 pub mod weather;
+pub mod pwa;
 
 // GET / — HTML или JSON
 pub async fn root_handler(

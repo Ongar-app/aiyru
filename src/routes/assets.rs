@@ -1,4 +1,4 @@
-//! Шрифты и эмблема, встроенные в программу (отдельные файлы рядом не нужны).
+//! Шрифты, эмблема и значки приложения, встроенные в программу (отдельные файлы рядом не нужны).
 //! Шрифты Lora и Commissioner (лицензия SIL OFL) — те же, что на alshekey.kz.
 
 use axum::{
@@ -20,6 +20,9 @@ pub async fn asset_handler(Path(name): Path<String>) -> Response {
         "commissioner-medium.woff2" => ("font/woff2", COMM_MEDIUM),
         "emblem.svg" => ("image/svg+xml", EMBLEM_SVG.as_bytes()),
         "favicon.svg" => ("image/svg+xml", favicon().as_bytes()),
+        "icon-180.png" => ("image/png", super::pwa::ICON_180),
+        "icon-192.png" => ("image/png", super::pwa::ICON_192),
+        "icon-512.png" => ("image/png", super::pwa::ICON_512),
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
     (

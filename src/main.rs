@@ -74,6 +74,8 @@ async fn main() {
         .route("/rightholders", get(routes::page_handler))
         .route("/weather", get(routes::weather::weather_handler))
         .route("/assets/:name", get(routes::assets::asset_handler))
+        .route("/manifest.webmanifest", get(routes::pwa::manifest_handler))
+        .route("/sw.js", get(routes::pwa::sw_handler))
         .layer(cors)
         // Ссылки YouTube длинные (до 2–3 КБ каждая), а в задании склейки их две.
         .layer(RequestBodyLimitLayer::new(64 * 1024))
