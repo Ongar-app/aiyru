@@ -30,6 +30,9 @@ function applyLang() {
     drawDocs();
     drawClock();
     drawWeather();
+    drawPlan();
+    if (!$('view-library').hidden) drawLibrary();
+    Player.draw();
     $('ios-steps').innerHTML = t('iosSteps').replace('{SHARE}', SHARE_ICON);
     // Перерисовываем результат на новом языке, если не идёт скачивание.
     if (lastRender && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode, false);
@@ -109,14 +112,20 @@ $('side-toggle').addEventListener('click', () => {
 });
 
 // ---------- разделы: главная, оферта, правообладателям ----------
-const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders' };
+const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders', premium: '/premium', library: '/library' };
 function viewFromPath() {
     if (location.pathname.startsWith('/offer')) return 'offer';
+    if (location.pathname.startsWith('/premium')) return 'premium';
+    if (location.pathname.startsWith('/library')) return 'library';
     if (location.pathname.startsWith('/rightholders')) return 'rights';
     return 'home';
 }
 function showView(v) {
     for (const k of Object.keys(VIEWS)) $('view-' + k).hidden = k !== v;
+    // Плеер один на всю страницу: он переезжает в медиатеку и обратно, не прерывая звук.
+    const slot = v === 'library' ? $('lib-slot') : $('home-slot');
+    if ($('player').parentElement !== slot) slot.appendChild($('player'));
+    if (v === 'library') drawLibrary();
     document.querySelectorAll('.side-nav a').forEach(a => a.classList.toggle('on', a.dataset.nav === v));
     window.scrollTo(0, 0);
 }
@@ -147,6 +156,75 @@ function drawDocs() {
     const pb = $('offer-page-btn');
     if (pb) pb.addEventListener('click', () => openOffer(false));
     $('rights-page').innerHTML = '<h1 class="title" style="font-size:28px">' + esc(t('rightsTitle')) + '</h1>' + docHtml(t('rights'), emailHtml());
+}
+
+// ---------- тарифы: бесплатный и премиум ----------
+// Купленный код хранится только в этом браузере и отправляется серверу с каждым запросом.
+let PLAN = null;
+function premiumCode() { return localStorage.getItem('aiyru.code') || ''; }
+function planHeaders(extra) {
+    const h = Object.assign({}, extra || {});
+    const code = premiumCode();
+    if (code) h['X-Aiyru-Code'] = code;
+    return h;
+}
+function isPremium() { return !!(PLAN && PLAN.premium); }
+async function loadPlan(code) {
+    const headers = code !== undefined ? (code ? { 'X-Aiyru-Code': code } : {}) : planHeaders();
+    try { return await (await fetch('/plan', { headers })).json(); } catch (_) { return null; }
+}
+async function refreshPlan() {
+    const p = await loadPlan();
+    if (p) PLAN = p;
+    drawPlan();
+}
+function drawPlan() {
+    const on = isPremium();
+    $('prem-badge').classList.toggle('on', on);
+    $('prem-text').textContent = t(on ? 'premiumOn' : 'premiumBtn');
+    // Качество выше 1080p — значок 👑, если премиума нет.
+    document.querySelectorAll('#quality option[data-q]').forEach(o => {
+        const label = o.dataset.q === 'qMax' ? t('qMax') : o.dataset.q;
+        o.textContent = label + (o.hasAttribute('data-prem') && PLAN && !on ? ' 👑' : '');
+    });
+    drawPremiumPage();
+}
+function drawPremiumPage() {
+    const box = $('premium-page');
+    const limit = PLAN && PLAN.free ? PLAN.free.dailyLimit : 30;
+    const rows = t('premRows').map(([name, free, paid]) =>
+        '<tr><td>' + esc(name) + '</td><td>' + esc(free.replace('{LIMIT}', limit)) + '</td><td class="paid">' + esc(paid) + '</td></tr>').join('');
+    let status = '';
+    if (PLAN && PLAN.source === 'all') status = '<div class="msg ok">' + esc(t('premAll')) + '</div>';
+    else if (PLAN && PLAN.premium && PLAN.until) status = '<div class="msg ok">👑 ' + esc(t('premUntil', PLAN.until.split('-').reverse().join('.'))) + '</div>';
+    else if (PLAN && PLAN.free && PLAN.free.dailyLimit > 0)
+        status = '<div class="msg info">' + esc(t('premLeft', Math.max(0, PLAN.free.dailyLimit - PLAN.free.usedToday), PLAN.free.dailyLimit)) + '</div>';
+    const code = premiumCode();
+    box.innerHTML = '<h1 class="title" style="font-size:28px">👑 ' + esc(t('premTitle')) + '</h1>' +
+        '<p class="para">' + esc(t('premLead')) + '</p>' +
+        '<table class="plans"><thead><tr><th></th><th>' + esc(t('premFree')) + '</th><th class="paid">👑 ' + esc(t('premPaid')) + '</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        '<div class="prem-status">' + status + '</div>' +
+        '<p class="para">' + esc(t('premBuy')) + '</p>' +
+        '<label for="prem-input"><b>' + esc(t('premCode')) + '</b></label>' +
+        '<div class="prem-code"><input id="prem-input" autocomplete="off" spellcheck="false" placeholder="' + esc(t('premCodePh')) + '" value="' + esc(code) + '">' +
+        '<button type="button" class="btn btn-main" id="prem-activate">' + esc(t('premActivate')) + '</button>' +
+        (code ? '<button type="button" class="btn btn-plain" id="prem-forget">' + esc(t('premForget')) + '</button>' : '') + '</div>' +
+        '<p class="meta" id="prem-msg"></p>';
+    $('prem-activate').addEventListener('click', activateCode);
+    const f = $('prem-forget');
+    if (f) f.addEventListener('click', () => { localStorage.removeItem('aiyru.code'); refreshPlan(); });
+}
+async function activateCode() {
+    const code = $('prem-input').value.trim().toUpperCase();
+    if (!code) return;
+    const p = await loadPlan(code);
+    if (p && p.premium && p.source === 'code') {
+        localStorage.setItem('aiyru.code', code);
+        PLAN = p;
+        drawPlan();
+    } else {
+        $('prem-msg').textContent = t('premBad');
+    }
 }
 
 // ---------- оферта: без согласия скачать нельзя ----------
@@ -189,6 +267,7 @@ const form = $('form');
 const btn = $('go');
 const result = $('result');
 let lastRender = null;
+let lastLink = '';
 
 function show(cls, html) {
     result.innerHTML = '<div class="msg ' + cls + '">' + html + '</div>';
@@ -356,10 +435,15 @@ async function takeFile(id, filename, st, bar, text, ctl, cancelBtn) {
         }
         running.delete(ctl);
         cancelBtn.hidden = true;
-        const url = URL.createObjectURL(new Blob(parts, { type: kind === 'audio' ? 'audio/mp4' : 'video/mp4' }));
+        const blob = new Blob(parts, { type: kind === 'audio' ? 'audio/mp4' : 'video/mp4' });
+        const url = URL.createObjectURL(blob);
         saveBlob(url, filename);
         text.innerHTML = esc(t('pDone')) + ' ' + button(url, filename, t('saveAgain'));
-        openPlayer(url, filename, kind, true);
+        const item = { name: filename, kind, blob, link: lastLink };
+        Player.open([item], 0, false);
+        if (Lib.keep()) {
+            Lib.addFile(blob, filename, kind, lastLink).then(id => { item.id = id; Player.draw(); }).catch(() => {});
+        }
     } catch (err) {
         if (!ctl.cancelled) text.textContent = err.message || t('pFail');
     }
@@ -374,51 +458,20 @@ function saveBlob(url, filename) {
     a.remove();
 }
 
-// ---------- плеер внизу страницы ----------
-let playerBlob = null;
+// ---------- плеер внизу страницы (сам плеер — в library.js) ----------
 function mediaKind(filename, mode) {
     if (isPhoto(filename)) return 'photo';
     if (mode === 'audio' || /\.(m4a|mp3|opus|ogg|oga|wav|aac|flac)$/i.test(filename)) return 'audio';
     return 'video';
 }
-function closePlayer() {
-    const box = $('player');
-    const m = box.querySelector('video, audio');
-    if (m) { m.pause(); m.removeAttribute('src'); m.load(); }
-    $('player-body').innerHTML = '';
-    $('player-note').textContent = '';
-    box.hidden = true;
-    if (playerBlob) { URL.revokeObjectURL(playerBlob); playerBlob = null; }
-}
-// src — адрес файла; isBlob — файл уже в браузере (после склейки).
-// Ссылку /tunnel плеер начинает качать только по нажатию ▶: на сервере ничего не хранится.
-function openPlayer(src, filename, kind, isBlob) {
-    closePlayer();
-    if (isBlob) playerBlob = src;
-    $('player-title').textContent = filename;
-    const body = $('player-body');
-    let el;
-    if (kind === 'photo') {
-        el = document.createElement('img');
-        el.alt = filename;
-    } else {
-        el = document.createElement(kind === 'audio' ? 'audio' : 'video');
-        el.controls = true;
-        el.preload = isBlob ? 'auto' : 'none';
-        el.setAttribute('playsinline', '');
-        el.addEventListener('error', () => { $('player-note').textContent = t('playerErr'); });
-    }
-    el.src = src;
-    body.appendChild(el);
-    $('player').hidden = false;
+function closePlayer() { Player.close(); }
+// src — адрес файла /tunnel: плеер начнёт его качать только по нажатию ▶.
+function openPlayer(src, filename, kind) {
+    Player.open([{ name: filename, kind, src, link: lastLink }], 0, false);
 }
 function playerNote(filename, note) {
-    closePlayer();
-    $('player-title').textContent = filename;
-    $('player-note').textContent = note;
-    $('player').hidden = false;
+    Player.open([{ name: filename, kind: 'none', note }], 0, false);
 }
-$('player-close').addEventListener('click', closePlayer);
 
 function tunnelSrc(url, filename) {
     return '/tunnel?url=' + encodeURIComponent(url) + '&filename=' + encodeURIComponent(filename);
@@ -438,6 +491,14 @@ function isPhoto(filename) {
 
 // fresh = false, когда результат просто перерисован на другом языке: плеер не трогаем.
 function render(data, mode, fresh = true) {
+    renderResult(data, mode, fresh);
+    // На бесплатном тарифе качество выше 1080p снижено: говорим об этом.
+    if (data && data.limited && data.status !== 'error') {
+        result.insertAdjacentHTML('beforeend', '<p class="meta">👑 ' + esc(t('limitedQ', data.limited.quality)) +
+            ' <a href="/premium" data-nav="premium">' + esc(t('navPremium')) + '</a></p>');
+    }
+}
+function renderResult(data, mode, fresh) {
     lastRender = { data, mode };
     jobs.length = 0;
     if (!data || data.status === 'error') {
@@ -491,7 +552,7 @@ function render(data, mode, fresh = true) {
             show('info', esc(t('progressive')) + '<br>' +
                 tunnelLink(data.progressive.url, data.progressive.filename, t('dlVideoAudio')) +
                 '<p class="meta">' + t('noFfmpeg') + '</p>');
-            if (fresh) openPlayer(tunnelSrc(data.progressive.url, data.progressive.filename), data.progressive.filename, 'video', false);
+            if (fresh) openPlayer(tunnelSrc(data.progressive.url, data.progressive.filename), data.progressive.filename, 'video');
         } else {
             show('info', t('noFfmpeg'));
         }
@@ -500,7 +561,7 @@ function render(data, mode, fresh = true) {
 
     const ready = esc(t('ready')) + '<br>';
     // Файл идёт напрямую через /tunnel: его можно сразу открыть в плеере.
-    const direct = (name, kind) => { if (!fresh) return; openPlayer(tunnelSrc(urls[0], name), name, kind, false); };
+    const direct = (name, kind) => { if (!fresh) return; openPlayer(tunnelSrc(urls[0], name), name, kind); };
     if (isPhoto(filename)) {
         show('ok', ready + tunnelLink(urls[0], filename, t('dlPhoto')));
         direct(filename, 'photo');
@@ -525,7 +586,7 @@ result.addEventListener('click', (e) => {
     const jb = e.target.closest('button.job');
     if (jb && !jb.disabled) runJob(jb);
     const pb = e.target.closest('button.play');
-    if (pb) openPlayer(pb.dataset.src, pb.dataset.name, pb.dataset.kind, false);
+    if (pb) openPlayer(pb.dataset.src, pb.dataset.name, pb.dataset.kind);
 });
 
 // Крестик в поле ссылки: виден, когда там что-то есть, и очищает поле.
@@ -554,7 +615,7 @@ form.addEventListener('submit', async (e) => {
     try {
         const res = await fetch('/', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            headers: planHeaders({ 'Content-Type': 'application/json', 'Accept': 'application/json' }),
             body: JSON.stringify({
                 url: url,
                 downloadMode: mode,
@@ -563,12 +624,17 @@ form.addEventListener('submit', async (e) => {
         });
         let data = null;
         try { data = await res.json(); } catch (_) {}
+        lastLink = url;
         render(data, mode);
+        if (data && data.status && data.status !== 'error') {
+            Lib.addHistory({ link: url, name: data.filename || (data.output && data.output.filename) || '' });
+        }
     } catch (err) {
         show('error', esc(t(navigator.onLine === false ? 'offline' : 'serverDown')));
     } finally {
         btn.disabled = false;
         $('go-text').textContent = t('download');
+        if (PLAN && !PLAN.premium) refreshPlan();
     }
 });
 
@@ -606,6 +672,10 @@ $('ios-close').addEventListener('click', () => { $('ios-modal').hidden = true; }
 $('ios-modal').addEventListener('click', e => { if (e.target.id === 'ios-modal') $('ios-modal').hidden = true; });
 
 // ---------- старт ----------
-applyLang();
-showView(viewFromPath());
-loadWeather();
+// После всех скриптов страницы: плеер и медиатека описаны в library.js.
+document.addEventListener('DOMContentLoaded', () => {
+    applyLang();
+    showView(viewFromPath());
+    loadWeather();
+    refreshPlan();
+});
