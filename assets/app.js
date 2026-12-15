@@ -188,6 +188,7 @@ function drawPlan() {
         o.textContent = label + (o.hasAttribute('data-prem') && PLAN && !on ? ' 👑' : '');
     });
     drawPremiumPage();
+    drawEditBox();
 }
 function drawPremiumPage() {
     const box = $('premium-page');
@@ -226,6 +227,46 @@ async function activateCode() {
         $('prem-msg').textContent = t('premBad');
     }
 }
+
+// ---------- обрезка и конвертация (Премиум) ----------
+// «1:23», «83» или «1:02:03» → секунды. Пусто — null, ошибка — NaN.
+function parseClock(v) {
+    v = String(v || '').trim().replace(',', '.');
+    if (!v) return null;
+    if (!/^\d+(\.\d+)?$|^\d+:\d{1,2}(\.\d+)?$|^\d+:\d{1,2}:\d{1,2}(\.\d+)?$/.test(v)) return NaN;
+    return v.split(':').reduce((acc, p) => acc * 60 + Number(p), 0);
+}
+function fmtClock(s) {
+    s = Math.max(0, Math.floor(s));
+    const m = Math.floor(s / 60), h = Math.floor(m / 60);
+    return (h ? h + ':' + String(m % 60).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0');
+}
+// Что выбрано в «Обрезка и формат». null — ничего (или нет Премиума, или ошибка во времени).
+function currentEdit(formatOnly) {
+    const start = formatOnly ? null : parseClock($('edit-start').value);
+    const end = formatOnly ? null : parseClock($('edit-end').value);
+    const format = $('edit-format').value;
+    let note = '';
+    if (Number.isNaN(start) || Number.isNaN(end)) note = t('editBadTime');
+    else if (start !== null && end !== null && end <= start) note = t('editOrder');
+    else if ((start || end || format) && PLAN && !PLAN.premium) note = t('editPremium');
+    if (!formatOnly) $('edit-note').textContent = note;
+    if (note || !(start || end || format)) return null;
+    return { start: start || null, end: end || null, format: format || null };
+}
+function editedName(name, edit) {
+    const ext = edit.format && edit.format.startsWith('mp3') ? 'mp3' : edit.format === 'm4a' ? 'm4a' : null;
+    return ext ? name.replace(/\.[^.]+$/, '') + '.' + ext : name;
+}
+function drawEditBox() {
+    $('edit-crown').hidden = isPremium();
+    $('edit-box').classList.toggle('on', !!currentEdit());
+}
+['edit-start', 'edit-end', 'edit-format'].forEach(id => $(id).addEventListener('change', () => {
+    drawEditBox();
+    // Кнопки результата перестраиваются под новую обработку, если ничего не качается.
+    if (lastRender && !batch && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode, false);
+}));
 
 // ---------- оферта: без согласия скачать нельзя ----------
 function offerAccepted() { return localStorage.getItem('aiyru.offer') === OFFER_VERSION; }
@@ -284,6 +325,13 @@ function tunnelLink(url, filename, label) {
 // Кнопка, которая запускает скачивание и склейку на сервере и показывает прогресс.
 const jobs = [];
 function jobButton(job, filename, label) {
+    const edit = currentEdit();
+    if (edit) {
+        job.edit = edit;
+        filename = editedName(filename, edit);
+        // В mp3 или m4a остаётся только звук.
+        if (edit.format && edit.format !== 'compress') label = t('dlAudio');
+    }
     job.filename = filename;
     jobs.push(job);
     return '<button type="button" class="dl job" data-job="' + (jobs.length - 1) + '">' + esc(label) + '</button>' +
@@ -303,7 +351,7 @@ async function runJob(jb) {
     try {
         const res = await fetch('/merge/start', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: planHeaders({ 'Content-Type': 'application/json' }),
             body: JSON.stringify(jobs[jb.dataset.job]),
         });
         const raw = await res.text();
@@ -338,6 +386,10 @@ async function runJob(jb) {
         } else if (st.stage === 'merging') {
             bar.style.width = '100%';
             text.textContent = t('pMerge');
+        } else if (st.stage === 'converting') {
+            bar.style.width = '100%';
+            bar.classList.add('busy');
+            text.textContent = t('pConvert', fmtClock(st.converted || 0));
         } else if (st.stage === 'ready') {
             bar.style.width = '100%';
             bar.classList.remove('busy');
@@ -384,7 +436,7 @@ async function takeFile(id, filename, st, bar, text) {
                 text.textContent = t('pTake', mb(got), mb(total), pct);
             }
         }
-        const blob = new Blob(parts, { type: kind === 'audio' ? 'audio/mp4' : 'video/mp4' });
+        const blob = new Blob(parts, { type: res.headers.get('Content-Type') || (kind === 'audio' ? 'audio/mp4' : 'video/mp4') });
         const url = URL.createObjectURL(blob);
         saveBlob(url, filename);
         text.innerHTML = esc(t('pDone')) + ' ' + button(url, filename, t('saveAgain'));
@@ -516,6 +568,14 @@ function renderResult(data, mode, fresh) {
     }
 
     const ready = esc(t('ready')) + '<br>';
+    // Выбрана обрезка или конвертация: файл идёт через сервер и ffmpeg.
+    if (FFMPEG && currentEdit() && !isPhoto(filename)) {
+        const audio = mode === 'audio' || /\.mp3$/i.test(filename);
+        const name = audio && !/\.mp3$/i.test(filename) ? audioName(filename) : filename;
+        show('ok', ready + jobButton(audio ? { audio: urls[0] } : { video: urls[0], whole: mode !== 'mute' }, name,
+            t(audio ? 'dlAudio' : mode === 'mute' ? 'dlMute' : 'dlVideo')));
+        return;
+    }
     // Файл идёт напрямую через /tunnel: его можно сразу открыть в плеере.
     const direct = (name, kind) => { if (!fresh) return; openPlayer(tunnelSrc(urls[0], name), name, kind); };
     if (isPhoto(filename)) {

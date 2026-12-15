@@ -446,7 +446,7 @@ function downloadPlan(data, mode) {
 }
 
 async function jobBlob(job, signal, onText) {
-    const res = await fetch('/merge/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job), signal });
+    const res = await fetch('/merge/start', { method: 'POST', headers: planHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(job), signal });
     const data = await res.json();
     if (!data.id) throw new Error(data.error || t('pCantStart'));
     while (true) {
@@ -456,6 +456,7 @@ async function jobBlob(job, signal, onText) {
         try { st = await (await fetch('/merge/status?id=' + data.id, { signal })).json(); } catch (e) { if (signal.aborted) throw e; continue; }
         if (st.stage === 'downloading') onText(st.total > 0 ? Math.round(st.done * 100 / st.total) + '%' : mb(st.done));
         else if (st.stage === 'merging') onText(t('pMerge'));
+        else if (st.stage === 'converting') onText(t('pConvert', fmtClock(st.converted || 0)));
         else if (st.stage === 'ready') {
             const f = await fetch('/merge/file?id=' + data.id, { signal });
             if (!f.ok) throw new Error(t('pFail'));
@@ -477,6 +478,14 @@ async function fetchVideo(link, mode, quality, signal, onText) {
     }
     const plan = downloadPlan(data, mode);
     if (!plan) throw new Error(t('noFiles'));
+    // Формат из «Обрезка и формат» (например, mp3 320) применяется ко всем видео плейлиста.
+    const edit = FFMPEG ? currentEdit(true) : null;
+    if (edit) {
+        if (!plan.job) plan.job = plan.kind === 'audio' ? { audio: plan.direct } : { video: plan.direct, whole: mode !== 'mute' };
+        plan.job.edit = edit;
+        plan.filename = editedName(plan.filename, edit);
+        if (edit.format && edit.format !== 'compress') plan.kind = 'audio';
+    }
     let blob;
     if (plan.job) blob = await jobBlob(plan.job, signal, onText);
     else {
