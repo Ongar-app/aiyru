@@ -23,8 +23,8 @@ pub async fn manifest_handler() -> Response {
         "scope": "/",
         "display": "standalone",
         "orientation": "any",
-        "background_color": "#FBF8F3",
-        "theme_color": "#653728",
+        "background_color": "#07070F",
+        "theme_color": "#07070F",
         "categories": ["utilities", "multimedia"],
         "icons": [
             { "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },

@@ -9,6 +9,10 @@ const I18N_JS: &str = include_str!("../assets/i18n.js");
 const APP_JS: &str = include_str!("../assets/app.js");
 const LIBRARY_JS: &str = include_str!("../assets/library.js");
 
+/// Вращающийся портал: светящееся ядро, вихрь и три орбиты с «планетами» цветов сервисов.
+/// Стоит дважды: в правой колонке на компьютере и в углу фона на телефоне.
+const PORTAL: &str = r#"<div class="portal" aria-hidden="true"><div class="vortex"></div><div class="core"></div><div class="tilt t1"><div class="ring r1"><i style="--c:#FF0033"></i><i class="o2" style="--c:#25F4EE"></i></div></div><div class="tilt t2"><div class="ring r2"><i style="--c:#E1306C"></i><i class="o2" style="--c:#0077FF"></i></div></div><div class="tilt t3"><div class="ring r3"><i style="--c:#FF5500"></i><i class="o2" style="--c:#9146FF"></i><i class="o3" style="--c:#FFFC00"></i></div></div></div>"#;
+
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -45,12 +49,13 @@ pub fn get_html_interface(version: &str, api_url: &str, services: &[String], ffm
         .map(|s| {
             let name = display_name(s);
             let cls = if WORKING_SERVICES.contains(&s.as_str()) { "ok" } else { "soon" };
-            format!(r#"<li class="{cls}">{name} <span class="tag"></span></li>"#)
+            format!(r#"<li class="{cls}" data-id="{}">{name} <span class="tag"></span></li>"#, escape_html(s))
         })
         .collect::<Vec<_>>()
         .join("\n");
 
-    PAGE.replace("{{VERSION}}", &escape_html(version))
+    PAGE.replace("{{PORTAL}}", PORTAL)
+        .replace("{{VERSION}}", &escape_html(version))
         .replace("{{API_URL}}", &escape_html(api_url))
         .replace("{{COUNT}}", &services.len().to_string())
         .replace("{{SERVICES}}", &services_html)
