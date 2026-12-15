@@ -1,0 +1,164 @@
+#!/usr/bin/env bash
+# Установка и обновление Aiyru на сервере Ubuntu (проверено на Oracle Cloud, Ubuntu 22.04).
+#
+#   bash ~/aiyru/deploy/install.sh                 # адрес вида 92-6-101-98.sslip.io
+#   bash ~/aiyru/deploy/install.sh aiyru.kz        # свой домен (A-запись на IP сервера)
+#
+# Скрипт можно запускать повторно: он обновит код, пересоберёт программу и перезапустит её.
+# Файл ~/aiyru/.env создаётся один раз и потом не меняется (кроме адреса API_URL).
+set -euo pipefail
+# Всё тело в фигурных скобках: bash прочитает скрипт целиком до запуска,
+# поэтому git pull посреди работы не сломает его.
+{
+
+if [ "$(id -u)" = 0 ]; then
+  echo "Запустите без sudo, от обычного пользователя (ubuntu)." >&2
+  exit 1
+fi
+
+REPO_URL="https://github.com/Ongar-app/aiyru.git"
+APP_DIR="$HOME/aiyru"
+PORT=9010
+USER_NAME="$(id -un)"
+
+step() { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
+
+DOMAIN="${1:-}"
+if [ -z "$DOMAIN" ]; then
+  PUBLIC_IP="$(curl -4 -fsS https://api.ipify.org || true)"
+  if [ -z "$PUBLIC_IP" ]; then
+    echo "Не удалось узнать внешний IP. Укажите домен: bash install.sh ваш-домен" >&2
+    exit 1
+  fi
+  DOMAIN="$(echo "$PUBLIC_IP" | tr . -).sslip.io"
+fi
+echo "Адрес сайта: https://$DOMAIN"
+
+step "1/7 Пакеты системы (сборка, git, ffmpeg)"
+sudo apt-get update -y
+sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+  build-essential pkg-config git curl ffmpeg \
+  debian-keyring debian-archive-keyring apt-transport-https gnupg
+
+step "2/7 Caddy (https-сертификат выдаётся сам)"
+if ! command -v caddy >/dev/null; then
+  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' \
+    | sudo gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+  curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' \
+    | sudo tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
+  sudo apt-get update -y
+  sudo apt-get install -y caddy
+fi
+
+# На маленьких машинах (1 ГБ памяти) сборке Rust не хватает памяти: добавляем файл подкачки.
+MEM_MB=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
+if [ "$MEM_MB" -lt 3500 ] && [ ! -f /swapfile ]; then
+  step "Добавляю файл подкачки 4 ГБ (памяти всего $MEM_MB МБ)"
+  sudo fallocate -l 4G /swapfile
+  sudo chmod 600 /swapfile
+  sudo mkswap /swapfile
+  sudo swapon /swapfile
+  echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
+fi
+
+step "3/7 Rust"
+if [ ! -x "$HOME/.cargo/bin/cargo" ]; then
+  curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+fi
+# shellcheck disable=SC1091
+. "$HOME/.cargo/env"
+
+step "4/7 Код Aiyru"
+if [ -d "$APP_DIR/.git" ]; then
+  git -C "$APP_DIR" pull --ff-only
+else
+  git clone "$REPO_URL" "$APP_DIR"
+fi
+
+step "5/7 Сборка (первый раз 5–20 минут)"
+cd "$APP_DIR"
+cargo build --release
+
+step "6/7 Настройки и автозапуск"
+if [ ! -f "$APP_DIR/.env" ]; then
+  SECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  cat > "$APP_DIR/.env" <<ENV
+# Настройки Aiyru на сервере. Изменить: nano ~/aiyru/.env, потом sudo systemctl restart aiyru
+API_URL=https://$DOMAIN
+API_PORT=$PORT
+API_LISTEN_ADDRESS=127.0.0.1
+TRUST_PROXY=1
+FFMPEG_PATH=/usr/bin/ffmpeg
+BLOCKLIST_PATH=blocked-links.txt
+CONTACT_EMAIL=
+PREMIUM_MODE=all
+PREMIUM_SECRET=$SECRET
+FREE_DAILY_LIMIT=30
+ANTHROPIC_API_KEY=
+ANTHROPIC_MODEL=
+ENV
+  chmod 600 "$APP_DIR/.env"
+else
+  sed -i "s#^API_URL=.*#API_URL=https://$DOMAIN#" "$APP_DIR/.env"
+fi
+touch "$APP_DIR/blocked-links.txt"
+
+sudo tee /etc/systemd/system/aiyru.service >/dev/null <<UNIT
+[Unit]
+Description=Aiyru
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=$USER_NAME
+WorkingDirectory=$APP_DIR
+ExecStart=$APP_DIR/target/release/aiyru
+Restart=always
+RestartSec=3
+Environment=RUST_LOG=info
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+sudo tee /etc/caddy/Caddyfile >/dev/null <<CADDY
+$DOMAIN {
+	reverse_proxy 127.0.0.1:$PORT {
+		flush_interval -1
+	}
+}
+CADDY
+
+sudo systemctl daemon-reload
+sudo systemctl enable aiyru >/dev/null 2>&1
+sudo systemctl restart aiyru
+sudo systemctl enable caddy >/dev/null 2>&1
+sudo systemctl restart caddy
+
+step "7/7 Порты 80 и 443 в брандмауэре сервера"
+for p in 80 443; do
+  if ! sudo iptables -C INPUT -p tcp --dport "$p" -j ACCEPT 2>/dev/null; then
+    n=$(sudo iptables -L INPUT --line-numbers -n | awk '$2=="REJECT"{print $1; exit}')
+    if [ -n "$n" ]; then
+      sudo iptables -I INPUT "$n" -p tcp --dport "$p" -j ACCEPT
+    else
+      sudo iptables -A INPUT -p tcp --dport "$p" -j ACCEPT
+    fi
+  fi
+done
+if command -v netfilter-persistent >/dev/null; then
+  sudo netfilter-persistent save >/dev/null 2>&1 || true
+fi
+
+sleep 2
+if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/"; then
+  echo
+  echo "Готово. Aiyru работает: https://$DOMAIN"
+  echo "Если сайт не открывается, проверьте, что в Oracle открыты порты 80 и 443 (Security List)."
+else
+  echo
+  echo "Aiyru не отвечает. Посмотрите журнал: sudo journalctl -u aiyru -n 50" >&2
+  exit 1
+fi
+exit 0
+}
