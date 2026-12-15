@@ -147,6 +147,28 @@
         .player-body audio { display: block; width: 100%; }
         .player .meta { color: #E6D3B8; margin: 8px 0 0; }
         .player .meta:empty { display: none; }
+        .player-ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
+        .player-ctl[hidden], .player-ctl [hidden], .pl-queue[hidden] { display: none; }
+        .player-ctl button, .player-ctl select { background: #3B2418; color: #F6EBDD; border: 1px solid #6B4A35; border-radius: 6px; padding: 6px 10px; font-size: 14px; cursor: pointer; }
+        .player-ctl button:hover { background: #4A2E20; }
+        .player-ctl button.on { background: var(--gold-mid); color: var(--brown-deep); border-color: var(--gold-mid); }
+        .player-ctl button:disabled { opacity: .5; cursor: default; }
+        .player-ctl select { padding: 6px 6px; }
+        .pl-queue { margin: 10px 0 0; padding: 0 0 0 26px; max-height: 220px; overflow-y: auto; font-size: 14px; }
+        .pl-queue li { padding: 5px 6px; border-radius: 5px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .pl-queue li:hover { background: #3B2418; }
+        .pl-queue li.on { color: var(--gold); font-weight: 600; }
+        ul.lib-list { list-style: none; padding: 0; margin: 8px 0; }
+        ul.lib-list li { display: flex; align-items: center; gap: 10px; padding: 8px 4px; border-bottom: 1px solid #EDE3D3; }
+        .lib-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .lib-play, .lib-ic { border: 1px solid #D8C9B0; background: #FFFDF9; color: var(--brown); border-radius: 6px; padding: 5px 10px; cursor: pointer; flex: none; }
+        .lib-play { background: var(--brown); color: #FFF5EA; border-color: var(--brown); }
+        .lib-ic:hover { background: #F6E9CC; }
+        .lib-actions { margin: 8px 0; }
+        .lib-pl { border: 1px solid #EDE3D3; border-radius: 8px; padding: 10px 14px; margin: 10px 0; }
+        .lib-pl summary { cursor: pointer; }
+        .lib-keep { display: flex; gap: 8px; align-items: center; cursor: pointer; margin: 6px 0; }
+        @media (max-width: 600px) { ul.lib-list li .meta { display: none; } }
         .progress { margin-top: 12px; }
         .bar-p { height: 10px; background: #EDE3D3; border-radius: 5px; overflow: hidden; }
         .bar-p > div { height: 100%; width: 0; background: var(--gold-mid); transition: width .5s; }
@@ -241,6 +263,7 @@
                 <nav class="side-nav">
                     <a href="/" data-nav="home" data-i18n="navHome"></a>
                     <a href="/offer" data-nav="offer" data-i18n="navOffer"></a>
+                    <a href="/library" data-nav="library" data-i18n="navLibrary"></a>
                     <a href="/premium" data-nav="premium" data-i18n="navPremium"></a>
                     <a href="/rightholders" data-nav="rights" data-i18n="navRights"></a>
                     <a href="https://github.com/Ongar-app/aiyru" target="_blank" rel="noopener" data-i18n="navSource"></a>
@@ -285,6 +308,7 @@
                             </div>
                         </form>
                         <div id="result"></div>
+                        <div id="home-slot">
                         <div id="player" class="player" hidden>
                             <div class="player-head">
                                 <span class="player-ic">▶</span>
@@ -292,7 +316,22 @@
                                 <button id="player-close" class="url-clear on" type="button" data-i18n-title="closePlayer">×</button>
                             </div>
                             <div id="player-body" class="player-body"></div>
+                            <div class="player-ctl" id="player-ctl" hidden>
+                                <button type="button" id="pl-prev" data-i18n-title="plPrev">⏮</button>
+                                <button type="button" id="pl-next" data-i18n-title="plNext">⏭</button>
+                                <select id="pl-speed" data-i18n-title="plSpeed">
+                                    <option value="0.5">0.5×</option><option value="0.75">0.75×</option><option value="1">1×</option>
+                                    <option value="1.25">1.25×</option><option value="1.5">1.5×</option><option value="1.75">1.75×</option><option value="2">2×</option>
+                                </select>
+                                <button type="button" id="pl-repeat">🔁</button>
+                                <button type="button" id="pl-shuffle" data-i18n-title="plShuffle">🔀</button>
+                                <button type="button" id="pl-ab" data-i18n-title="plAB">A–B</button>
+                                <button type="button" id="pl-bg" data-i18n-title="plBg">🎧</button>
+                                <select id="pl-add"></select>
+                            </div>
+                            <ol class="pl-queue" id="pl-queue" hidden></ol>
                             <p class="meta" id="player-note"></p>
+                        </div>
                         </div>
                     </div>
                 </section>
@@ -300,6 +339,12 @@
                 <section class="view doc" id="view-offer" hidden>
                     <a class="back" href="/" data-nav="home" data-i18n="back"></a>
                     <div class="card" id="offer-page"></div>
+                </section>
+
+                <section class="view doc" id="view-library" hidden>
+                    <a class="back" href="/" data-nav="home" data-i18n="back"></a>
+                    <div id="lib-slot"></div>
+                    <div class="card" id="library-page"></div>
                 </section>
 
                 <section class="view doc" id="view-premium" hidden>
@@ -349,5 +394,6 @@
     </script>
     <script>{{I18N_JS}}</script>
     <script>{{APP_JS}}</script>
+    <script>{{LIBRARY_JS}}</script>
 </body>
 </html>
