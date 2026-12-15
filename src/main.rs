@@ -92,6 +92,7 @@ async fn main() {
         .route("/plan", get(routes::plan_handler))
         .route("/playlist", post(routes::playlist_handler))
         .route("/subtitles", get(routes::subtitles::handler))
+        .route("/summary", post(routes::summary::handler))
         .route("/weather", get(routes::weather::weather_handler))
         .route("/assets/:name", get(routes::assets::asset_handler))
         .route("/manifest.webmanifest", get(routes::pwa::manifest_handler))

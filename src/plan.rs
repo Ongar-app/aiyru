@@ -196,6 +196,8 @@ pub fn describe(plan: &Plan, client: &str) -> Value {
             "usedToday": used_today(client),
         },
         "codesEnabled": !open_for_all() && secret().is_some(),
+        // Настроен ли ИИ-пересказ (ключ Anthropic в .env).
+        "ai": crate::routes::summary::api_key().is_some(),
     })
 }
 
