@@ -23,9 +23,11 @@ pub async fn manifest_handler() -> Response {
         "scope": "/",
         "display": "standalone",
         "orientation": "any",
-        "background_color": "#07070F",
-        "theme_color": "#07070F",
+        "background_color": "#FFF8F2",
+        "theme_color": "#FFF8F2",
         "categories": ["utilities", "multimedia"],
+        // «Поделиться → Aiyru» на Android: ссылка приходит на главную в ?url= / ?text=.
+        "share_target": { "action": "/", "method": "GET", "params": { "title": "title", "text": "text", "url": "url" } },
         "icons": [
             { "src": "/assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
             { "src": "/assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
