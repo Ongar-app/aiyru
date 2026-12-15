@@ -335,8 +335,20 @@ function jobButton(job, filename, label) {
     job.filename = filename;
     jobs.push(job);
     return '<button type="button" class="dl job" data-job="' + (jobs.length - 1) + '">' + esc(label) + '</button>' +
-        '<div class="progress" hidden><div class="bar-p"><div></div></div><p class="meta"></p></div>';
+        '<div class="progress" hidden><div class="bar-p"><div></div></div><p class="meta"></p>' +
+        '<button type="button" class="cancel" hidden>✕ ' + esc(t('cancel')) + '</button></div>';
 }
+
+// Идущие задания: при отмене или закрытии страницы сервер их останавливает и удаляет файлы.
+const running = new Set();
+function cancelOnServer(id, beacon) {
+    const url = '/merge/cancel?id=' + encodeURIComponent(id);
+    if (beacon && navigator.sendBeacon) navigator.sendBeacon(url);
+    else fetch(url, { method: 'POST', keepalive: true }).catch(() => {});
+}
+window.addEventListener('pagehide', () => {
+    for (const ctl of running) if (ctl.id) cancelOnServer(ctl.id, true);
+});
 
 function mb(n) { return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' ' + t('mb'); }
 
@@ -344,9 +356,41 @@ async function runJob(jb) {
     const box = jb.nextElementSibling;
     const bar = box.querySelector('.bar-p > div');
     const text = box.querySelector('p');
+    const cancelBtn = box.querySelector('button.cancel');
     jb.disabled = true;
     box.hidden = false;
+    box.classList.remove('failed');
+    bar.style.width = '0';
+    bar.classList.remove('busy');
     text.textContent = t('pStart');
+    const ctl = { id: null, cancelled: false, abort: new AbortController() };
+    running.add(ctl);
+    cancelBtn.hidden = false;
+    cancelBtn.disabled = false;
+    cancelBtn.onclick = () => {
+        ctl.cancelled = true;
+        cancelBtn.disabled = true;
+        ctl.abort.abort(); // обрывает и передачу готового файла в браузер
+        if (ctl.id) cancelOnServer(ctl.id, false);
+        text.textContent = t('pCancelled');
+        bar.classList.remove('busy');
+        bar.style.width = '0';
+    };
+    const finish = () => {
+        running.delete(ctl);
+        cancelBtn.hidden = true;
+        jb.disabled = false;
+    };
+    try {
+        await runJobSteps(jb, ctl, bar, text, cancelBtn);
+    } finally {
+        finish();
+        if (ctl.cancelled) text.textContent = t('pCancelled');
+    }
+}
+
+async function runJobSteps(jb, ctl, bar, text, cancelBtn) {
+    const box = jb.nextElementSibling;
     let id;
     try {
         const res = await fetch('/merge/start', {
@@ -362,16 +406,20 @@ async function runJob(jb) {
         }
         if (!data.id) throw new Error(data.error || t('pCantStart'));
         id = data.id;
+        ctl.id = id;
+        // Отменили, пока сервер принимал задание.
+        if (ctl.cancelled) { cancelOnServer(id, false); return; }
     } catch (err) {
-        text.textContent = err.message || t('serverDown');
-        jb.disabled = false;
+        if (!ctl.cancelled) text.textContent = err.message || t('serverDown');
         return;
     }
     const started = Date.now();
     while (true) {
         await new Promise(r => setTimeout(r, 1000));
+        if (ctl.cancelled) return;
         let st;
         try { st = await (await fetch('/merge/status?id=' + id)).json(); } catch (_) { continue; }
+        if (ctl.cancelled) return;
         const secs = Math.round((Date.now() - started) / 1000);
         if (st.stage === 'downloading') {
             if (st.total > 0) {
@@ -393,14 +441,12 @@ async function runJob(jb) {
         } else if (st.stage === 'ready') {
             bar.style.width = '100%';
             bar.classList.remove('busy');
-            await takeFile(id, jobs[jb.dataset.job].filename, st, bar, text);
-            jb.disabled = false;
+            await takeFile(id, jobs[jb.dataset.job].filename, st, bar, text, ctl, cancelBtn);
             return;
         } else {
             bar.classList.remove('busy');
             box.classList.add('failed');
             text.textContent = st.error || t('pFail');
-            jb.disabled = false;
             return;
         }
     }
@@ -410,16 +456,19 @@ async function runJob(jb) {
 // браузер держит его у себя, сохраняет в загрузки и открывает в плеере.
 // Слишком большой файл не держим в памяти: он просто скачивается, как раньше.
 const BLOB_MAX = 1536 * 1048576;
-async function takeFile(id, filename, st, bar, text) {
+async function takeFile(id, filename, st, bar, text, ctl, cancelBtn) {
     const kind = st.audio ? 'audio' : 'video';
     if (!window.ReadableStream || (st.size && st.size > BLOB_MAX)) {
-        text.textContent = t('pDone');
+        // Дальше файл качает сам браузер: отменить можно в его загрузках (Ctrl+J).
+        running.delete(ctl);
+        cancelBtn.hidden = true;
+        text.textContent = t('pDone') + ' ' + t('pBrowserCancel');
         window.location.href = '/merge/file?id=' + id;
         if (st.size > BLOB_MAX) playerNote(filename, t('playerBig'));
         return;
     }
     try {
-        const res = await fetch('/merge/file?id=' + id);
+        const res = await fetch('/merge/file?id=' + id, { signal: ctl.abort.signal });
         if (!res.ok || !res.body) throw new Error(t('pFail'));
         const total = Number(res.headers.get('Content-Length')) || st.size || 0;
         const reader = res.body.getReader();
@@ -436,6 +485,8 @@ async function takeFile(id, filename, st, bar, text) {
                 text.textContent = t('pTake', mb(got), mb(total), pct);
             }
         }
+        running.delete(ctl);
+        cancelBtn.hidden = true;
         const blob = new Blob(parts, { type: res.headers.get('Content-Type') || (kind === 'audio' ? 'audio/mp4' : 'video/mp4') });
         const url = URL.createObjectURL(blob);
         saveBlob(url, filename);
@@ -446,7 +497,7 @@ async function takeFile(id, filename, st, bar, text) {
             Lib.addFile(blob, filename, kind, lastLink).then(id => { item.id = id; Player.draw(); }).catch(() => {});
         }
     } catch (err) {
-        text.textContent = err.message || t('pFail');
+        if (!ctl.cancelled) text.textContent = err.message || t('pFail');
     }
 }
 

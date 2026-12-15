@@ -188,6 +188,10 @@
         .bar-p > div.busy { background: repeating-linear-gradient(45deg, var(--gold-mid) 0 10px, var(--gold) 10px 20px); background-size: 28px 28px; animation: move 1s linear infinite; }
         @keyframes move { to { background-position: 28px 0; } }
         .progress.failed p { color: #8A2A1E; }
+        .progress .cancel { margin-top: 8px; padding: 7px 14px; font-size: 14px; font-weight: 600; border-radius: 8px; border: 1px solid #C9A9A0; background: #FFF; color: #8A2A1E; cursor: pointer; }
+        .progress .cancel:hover { background: #FBEEEC; }
+        .progress .cancel:disabled { opacity: .6; cursor: wait; }
+        .progress .cancel[hidden] { display: none; }
         code { background: #F1E8D9; padding: 1px 5px; border-radius: 4px; }
         footer { margin-top: 30px; padding-top: 14px; border-top: 1px solid #E6D9C3; display: flex; gap: 16px; flex-wrap: wrap; }
         footer a { text-decoration: none; color: var(--brown); }
