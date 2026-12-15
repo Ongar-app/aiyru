@@ -20,3 +20,4 @@ pub mod twitter;
 pub mod vimeo;
 pub mod vk;
 pub mod youtube;
+pub mod youtube_list;

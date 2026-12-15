@@ -413,3 +413,160 @@ $('library-page').addEventListener('click', async e => {
         $('url').focus();
     }
 });
+
+// ---------- весь плейлист или канал YouTube (Премиум) ----------
+// Видео скачиваются по очереди тем же путём, что и одно видео, и складываются
+// в медиатеку в плейлист с тем же названием.
+let batch = null;
+
+// Как скачать уже найденное видео: задание склейки на сервере или прямой файл.
+function downloadPlan(data, mode) {
+    if (!data || data.status === 'error') return null;
+    if (data.audioOnly) mode = 'audio';
+    const filename = data.filename || (data.output && data.output.filename) || 'file';
+    let urls = data.url !== undefined ? data.url : data.tunnel;
+    if (!Array.isArray(urls)) urls = [urls];
+    urls = urls.filter(Boolean);
+    if (!urls.length) return null;
+    const audioName = n => n.replace(/\.[^.]+$/, '') + '.m4a';
+    if (data.hls) {
+        if (!FFMPEG) return null;
+        return { job: { hls: urls[0], mode: mode === 'auto' ? 'video' : mode }, filename: mode === 'audio' ? audioName(filename) : filename, kind: mode === 'audio' ? 'audio' : 'video' };
+    }
+    if (urls.length >= 2) {
+        if (FFMPEG) return { job: { video: urls[0], audio: urls[1] }, filename, kind: 'video' };
+        if (data.progressive) return { direct: data.progressive.url, filename: data.progressive.filename, kind: 'video' };
+        return null;
+    }
+    if (mode === 'audio' && !/\.mp3$/i.test(filename)) {
+        return FFMPEG ? { job: { audio: urls[0] }, filename: audioName(filename), kind: 'audio' } : { direct: urls[0], filename: audioName(filename), kind: 'audio' };
+    }
+    if (mode === 'mute' && FFMPEG) return { job: { video: urls[0] }, filename, kind: 'video' };
+    return { direct: urls[0], filename, kind: /\.mp3$/i.test(filename) ? 'audio' : 'video' };
+}
+
+async function jobBlob(job, signal, onText) {
+    const res = await fetch('/merge/start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(job), signal });
+    const data = await res.json();
+    if (!data.id) throw new Error(data.error || t('pCantStart'));
+    while (true) {
+        await new Promise(r => setTimeout(r, 1000));
+        if (signal.aborted) throw new DOMException('aborted', 'AbortError');
+        let st;
+        try { st = await (await fetch('/merge/status?id=' + data.id, { signal })).json(); } catch (e) { if (signal.aborted) throw e; continue; }
+        if (st.stage === 'downloading') onText(st.total > 0 ? Math.round(st.done * 100 / st.total) + '%' : mb(st.done));
+        else if (st.stage === 'merging') onText(t('pMerge'));
+        else if (st.stage === 'ready') {
+            const f = await fetch('/merge/file?id=' + data.id, { signal });
+            if (!f.ok) throw new Error(t('pFail'));
+            return await f.blob();
+        } else throw new Error(st.error || t('pFail'));
+    }
+}
+
+async function fetchVideo(link, mode, quality, signal, onText) {
+    const res = await fetch('/', {
+        method: 'POST', signal,
+        headers: planHeaders({ 'Content-Type': 'application/json', 'Accept': 'application/json' }),
+        body: JSON.stringify({ url: link, downloadMode: mode, videoQuality: quality }),
+    });
+    const data = await res.json();
+    if (data.status === 'error') {
+        const code = data.error && data.error.code;
+        throw new Error(t('err')[code] || I18N.ru.err[code] || t('pFail'));
+    }
+    const plan = downloadPlan(data, mode);
+    if (!plan) throw new Error(t('noFiles'));
+    let blob;
+    if (plan.job) blob = await jobBlob(plan.job, signal, onText);
+    else {
+        const f = await fetch(tunnelSrc(plan.direct, plan.filename), { signal });
+        if (!f.ok) throw new Error(t('pFail'));
+        blob = await f.blob();
+    }
+    return { blob, filename: plan.filename, kind: plan.kind };
+}
+
+function fmtLen(s) {
+    if (!s) return '';
+    const m = Math.floor(s / 60), h = Math.floor(m / 60);
+    return (h ? h + ':' + String(m % 60).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0');
+}
+
+function renderPlaylist(data, mode) {
+    const items = data.items || [];
+    const rows = items.map((it, i) => '<li data-i="' + i + '"><label><input type="checkbox" class="bt-chk" checked> ' +
+        '<span class="lib-name">' + esc(it.title || it.id) + '</span></label><span class="meta">' + fmtLen(it.seconds) + '</span>' +
+        '<span class="bt-st meta"></span></li>').join('');
+    result.innerHTML = '<div class="msg ok">📃 <b>' + esc(data.title) + '</b> · ' + esc(t('btCount', items.length)) +
+        (data.truncated ? '<br>' + esc(t('btTruncated', items.length)) : '') + '</div>' +
+        '<div class="row lib-actions">' +
+        '<button type="button" class="btn btn-plain" id="bt-all">' + esc(t('btAll')) + '</button>' +
+        '<button type="button" class="btn btn-plain" id="bt-none">' + esc(t('btNone')) + '</button></div>' +
+        '<ul class="lib-list bt-list">' + rows + '</ul>' +
+        '<label class="lib-keep"><input type="checkbox" id="bt-save" checked> ' + esc(t('btSaveEach')) + '</label>' +
+        '<div class="row lib-actions"><button type="button" class="btn btn-main" id="bt-go"></button>' +
+        '<button type="button" class="btn btn-plain" id="bt-stop" hidden>✕ ' + esc(t('btStop')) + '</button></div>' +
+        '<p class="meta" id="bt-msg"></p>';
+    const count = () => result.querySelectorAll('.bt-chk:checked').length;
+    const drawGo = () => { $('bt-go').textContent = '⬇ ' + t('btGo', count()); $('bt-go').disabled = !count() || !!batch; };
+    drawGo();
+    result.querySelector('.bt-list').addEventListener('change', drawGo);
+    $('bt-all').onclick = () => { result.querySelectorAll('.bt-chk').forEach(c => { c.checked = true; }); drawGo(); };
+    $('bt-none').onclick = () => { result.querySelectorAll('.bt-chk').forEach(c => { c.checked = false; }); drawGo(); };
+    $('bt-stop').onclick = () => { if (batch) batch.abort(); };
+    $('bt-go').onclick = async () => {
+        if (batch) return;
+        const quality = $('quality').value;
+        const lis = [...result.querySelectorAll('.bt-list li')].filter(li => li.querySelector('.bt-chk').checked);
+        batch = new AbortController();
+        const signal = batch.signal;
+        $('bt-stop').hidden = false;
+        drawGo();
+        let list = null, ok = 0, failed = 0;
+        try { if (Lib.keep()) list = await Lib.createList(data.title); } catch (_) {}
+        for (let n = 0; n < lis.length && !signal.aborted; n++) {
+            const li = lis[n], it = items[Number(li.dataset.i)];
+            const st = li.querySelector('.bt-st');
+            $('bt-msg').textContent = t('btProgress', n + 1, lis.length);
+            st.textContent = '⏳';
+            li.scrollIntoView({ block: 'nearest' });
+            try {
+                const f = await fetchVideo('https://www.youtube.com/watch?v=' + it.id, mode, quality, signal, s => { st.textContent = '⏳ ' + s; });
+                if ($('bt-save').checked) { const u = URL.createObjectURL(f.blob); saveBlob(u, f.filename); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+                if (Lib.keep()) {
+                    const id = await Lib.addFile(f.blob, f.filename, f.kind, 'https://youtu.be/' + it.id);
+                    if (list) await Lib.addToList(list.id, id);
+                }
+                st.textContent = '✓';
+                ok++;
+            } catch (err) {
+                if (signal.aborted) { st.textContent = ''; break; }
+                st.textContent = '✕ ' + (err.message || '');
+                st.title = err.message || '';
+                failed++;
+            }
+        }
+        $('bt-msg').textContent = signal.aborted ? t('btStopped', ok) : t('btDone', ok, failed);
+        batch = null;
+        $('bt-stop').hidden = true;
+        drawGo();
+        if (ok && Lib.keep()) $('bt-msg').insertAdjacentHTML('beforeend', ' <a href="/library" data-nav="library">' + esc(t('navLibrary')) + '</a>');
+    };
+}
+
+async function loadPlaylist(link, mode) {
+    show('info', esc(t('btLoading')));
+    try {
+        const res = await fetch('/playlist', {
+            method: 'POST',
+            headers: planHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ url: link }),
+        });
+        const data = await res.json();
+        if (data.status === 'playlist') renderPlaylist(data, mode);
+        else render(data, mode);
+    } catch (_) {
+        show('error', esc(t('serverDown')));
+    }
+}

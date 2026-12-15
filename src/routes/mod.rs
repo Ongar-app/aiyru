@@ -7,6 +7,7 @@ use serde_json::json;
 use std::sync::Arc;
 use crate::ui;
 use crate::processing;
+use crate::processing::services::youtube_list;
 use crate::AppState;
 use crate::plan;
 use std::net::SocketAddr;
@@ -73,6 +74,30 @@ pub async fn plan_handler(
     Json(plan::describe(&p, &plan::client_id(&headers, Some(peer))))
 }
 
+// POST /playlist — список видео плейлиста или канала YouTube. Только в Премиуме.
+pub async fn playlist_handler(
+    headers: HeaderMap,
+    Json(request): Json<serde_json::Value>,
+) -> Json<serde_json::Value> {
+    let url = request.get("url").and_then(|v| v.as_str()).unwrap_or("");
+    Json(playlist_response(url, &plan::from_headers(&headers)).await)
+}
+
+async fn playlist_response(url: &str, user_plan: &plan::Plan) -> serde_json::Value {
+    let err = |code: &str| json!({ "status": "error", "error": { "code": code } });
+    let Some(list) = youtube_list::parse(url) else { return err("error.api.link.unsupported") };
+    if blocklist::is_blocked(url) {
+        return err("error.api.content.blocked");
+    }
+    if !user_plan.premium {
+        return err("error.api.premium.playlist");
+    }
+    match youtube_list::fetch(list).await {
+        Ok(v) => v,
+        Err(code) => err(code),
+    }
+}
+
 // GET /offer, /rightholders, /premium — та же страница, открытая на нужном разделе.
 pub async fn page_handler(state: State<Arc<AppState>>) -> Response {
     let mut headers = HeaderMap::new();
@@ -113,6 +138,12 @@ pub async fn main_handler(
 
     // Тариф: на бесплатном качество до 1080p и дневной лимит.
     let user_plan = plan::from_headers(&headers);
+
+    // Ссылка на плейлист или канал без конкретного видео: отдаём список.
+    let list = youtube_list::parse(&url);
+    if list.is_some() && processing::url::extract(&url).is_none() {
+        return (StatusCode::OK, Json(playlist_response(&url, &user_plan).await));
+    }
     let wanted = request.get("videoQuality").and_then(|v| v.as_str()).unwrap_or("1080").to_string();
     let (quality, limited) = plan::allowed_quality(&user_plan, &wanted);
     if limited {
@@ -142,6 +173,10 @@ pub async fn main_handler(
     }
     if let (true, true, Some(obj)) = (limited, ok, result.as_object_mut()) {
         obj.insert("limited".into(), json!({ "quality": plan::FREE_MAX_QUALITY }));
+    }
+    // Видео из плейлиста: страница предложит скачать весь плейлист.
+    if let (true, true, Some(obj)) = (list.is_some(), ok, result.as_object_mut()) {
+        obj.insert("inPlaylist".into(), json!(true));
     }
 
     (StatusCode::OK, Json(result))

@@ -35,7 +35,7 @@ function applyLang() {
     Player.draw();
     $('ios-steps').innerHTML = t('iosSteps').replace('{SHARE}', SHARE_ICON);
     // Перерисовываем результат на новом языке, если не идёт скачивание.
-    if (lastRender && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode, false);
+    if (lastRender && !batch && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode, false);
 }
 
 document.querySelectorAll('.langs button').forEach(b => b.addEventListener('click', () => {
@@ -440,7 +440,14 @@ function isPhoto(filename) {
 
 // fresh = false, когда результат просто перерисован на другом языке: плеер не трогаем.
 function render(data, mode, fresh = true) {
+    if (data && data.status === 'playlist') { renderPlaylist(data, mode); return; }
     renderResult(data, mode, fresh);
+    // Видео из плейлиста: можно скачать весь плейлист (Премиум).
+    if (data && data.inPlaylist && data.status !== 'error') {
+        result.insertAdjacentHTML('beforeend', '<div class="row lib-actions"><button type="button" class="btn btn-plain" id="bt-open">📃 ' +
+            esc(t('btWhole')) + (isPremium() ? '' : ' 👑') + '</button></div>');
+        $('bt-open').onclick = () => loadPlaylist(lastLink, mode);
+    }
     // На бесплатном тарифе качество выше 1080p снижено: говорим об этом.
     if (data && data.limited && data.status !== 'error') {
         result.insertAdjacentHTML('beforeend', '<p class="meta">👑 ' + esc(t('limitedQ', data.limited.quality)) +
@@ -576,7 +583,7 @@ form.addEventListener('submit', async (e) => {
         lastLink = url;
         render(data, mode);
         if (data && data.status && data.status !== 'error') {
-            Lib.addHistory({ link: url, name: data.filename || (data.output && data.output.filename) || '' });
+            Lib.addHistory({ link: url, name: data.filename || (data.output && data.output.filename) || data.title || '' });
         }
     } catch (err) {
         show('error', esc(t(navigator.onLine === false ? 'offline' : 'serverDown')));
