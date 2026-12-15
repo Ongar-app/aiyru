@@ -14,6 +14,21 @@ The service needs the `API_URL` environment variable (the address the page is
 served at). `API_PORT` defaults to 9000. `ffmpeg` must be on `PATH` to join
 separate video and audio streams.
 
+## Server (Ubuntu)
+
+On a fresh Ubuntu 22.04/24.04 server (for example Oracle Cloud):
+
+```
+git clone https://github.com/Ongar-app/aiyru.git ~/aiyru && bash ~/aiyru/deploy/install.sh
+```
+
+The script installs ffmpeg, Rust and Caddy, builds Aiyru, writes `~/aiyru/.env`,
+starts the `aiyru` systemd service behind Caddy with automatic https and opens
+ports 80/443 in iptables. Without an argument the site gets the free address
+`<ip-with-dashes>.sslip.io`; pass your own domain as the first argument instead.
+Run the same script again to update. Cloud firewalls (Oracle Security List)
+must allow TCP 80 and 443 too.
+
 ## Licence
 
 Aiyru is free software under the **GNU Affero General Public License v3.0**
