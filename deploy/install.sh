@@ -121,12 +121,17 @@ Environment=RUST_LOG=info
 WantedBy=multi-user.target
 UNIT
 
+# Другие сайты этого сервера (например, Qulyp) лежат в /etc/caddy/sites/*.caddy:
+# общий Caddyfile переписывается, но всегда подключает их.
+sudo mkdir -p /etc/caddy/sites
 sudo tee /etc/caddy/Caddyfile >/dev/null <<CADDY
 $DOMAIN {
 	reverse_proxy 127.0.0.1:$PORT {
 		flush_interval -1
 	}
 }
+
+import /etc/caddy/sites/*.caddy
 CADDY
 
 sudo systemctl daemon-reload
