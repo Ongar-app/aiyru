@@ -407,10 +407,18 @@ pub async fn status_handler(Query(q): Query<IdQuery>) -> Response {
     } else {
         j.done.load(Ordering::Relaxed)
     };
+    // Размер готового файла: по нему страница решает, можно ли открыть его в плеере.
+    let size = if j.stage == Stage::Ready {
+        std::fs::metadata(&j.out_path).map(|m| m.len()).ok()
+    } else {
+        None
+    };
     Json(json!({
         "stage": stage,
         "done": done,
         "total": j.total.load(Ordering::Relaxed),
+        "size": size,
+        "audio": j.audio_only,
         "error": j.error,
     }))
     .into_response()
