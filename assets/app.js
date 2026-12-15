@@ -17,6 +17,40 @@ function esc(s) {
 
 const $ = id => document.getElementById(id);
 
+// ---------- Telegram Mini App ----------
+// Скрипт Telegram подключается только когда страницу открыл сам Telegram (он передаёт
+// tgWebAppData в адресе). Дальше: цвета шапки, безопасные зоны, кнопка «Назад», язык.
+let TG = null;
+function initTelegram() {
+    const tg = window.Telegram && window.Telegram.WebApp;
+    if (!tg || !tg.initData && !/tgWebApp/.test(location.hash)) return;
+    TG = tg;
+    document.body.classList.add('tg');
+    tg.ready();
+    tg.expand();
+    const ver = v => tg.isVersionAtLeast && tg.isVersionAtLeast(v);
+    try {
+        if (ver('6.1')) { tg.setHeaderColor('#07070F'); tg.setBackgroundColor('#07070F'); }
+        if (ver('7.10')) tg.setBottomBarColor('#07070F');
+        if (ver('7.7')) tg.disableVerticalSwipes();
+    } catch (_) { /* старые версии Telegram не умеют, это не страшно */ }
+    tg.BackButton.onClick(() => {
+        if (fsActive()) exitFs(); else history.back();
+    });
+    if (!localStorage.getItem('aiyru.lang') && !qLang) {
+        const code = ((tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.language_code) || '').slice(0, 2);
+        const l = code === 'kk' ? 'kk' : code === 'ru' ? 'ru' : code ? 'en' : '';
+        if (l && l !== LANG) { LANG = l; applyLang(); }
+    }
+    if (typeof showView === 'function') showView(viewFromPath());
+}
+if (/tgWebApp/.test(location.hash + location.search)) {
+    const s = document.createElement('script');
+    s.src = 'https://telegram.org/js/telegram-web-app.js';
+    s.onload = () => { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', initTelegram); else initTelegram(); };
+    document.head.appendChild(s);
+}
+
 function applyLang() {
     document.documentElement.lang = LANG === 'kk' ? 'kk' : LANG;
     document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
@@ -25,6 +59,8 @@ function applyLang() {
     document.querySelectorAll('.langs button').forEach(b => b.classList.toggle('on', b.dataset.lang === LANG));
     document.querySelectorAll('ul.services .tag').forEach(el => { el.textContent = t(el.parentElement.classList.contains('ok') ? 'works' : 'soon'); });
     document.title = 'Aiyru ' + t('titleRest');
+    $('eyebrow').textContent = t('eyebrow', $('eyebrow').dataset.count);
+    $('pl-fs').title = t(fsActive() ? 'exitFullscreen' : 'fullscreen');
     updateSideTitle();
     updateOffer();
     drawDocs();
@@ -102,14 +138,30 @@ function updateSideTitle() {
     $('side-toggle').title = t(closed ? 'showPanel' : 'hidePanel');
     $('side-toggle').setAttribute('aria-label', $('side-toggle').title);
 }
-if (localStorage.getItem('aiyru.side') === 'closed' || (localStorage.getItem('aiyru.side') === null && window.innerWidth < 700)) {
-    document.body.classList.add('side-closed');
-}
-$('side-toggle').addEventListener('click', () => {
-    const closed = document.body.classList.toggle('side-closed');
-    localStorage.setItem('aiyru.side', closed ? 'closed' : 'open');
+// Панель выезжает поверх страницы и по умолчанию спрятана: сервисы видны в бегущей ленте.
+document.body.classList.add('side-closed');
+function setSide(open) {
+    document.body.classList.toggle('side-closed', !open);
     updateSideTitle();
-});
+}
+$('side-toggle').addEventListener('click', () => setSide(document.body.classList.contains('side-closed')));
+$('tab-more').addEventListener('click', () => setSide(document.body.classList.contains('side-closed')));
+$('scrim').addEventListener('click', () => setSide(false));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.body.classList.contains('side-closed')) setSide(false); });
+
+// ---------- бегущая лента сервисов ----------
+const SERVICE_COLORS = { youtube: '#FF0033', tiktok: '#25F4EE', instagram: '#E1306C', vk: '#0077FF', twitter: '#9CA3AF', facebook: '#1877F2',
+    reddit: '#FF4500', soundcloud: '#FF5500', twitch: '#9146FF', vimeo: '#1AB7EA', rutube: '#00A1E7', pinterest: '#E60023', ok: '#EE8208',
+    bilibili: '#00A1D6', dailymotion: '#0D6EFD', snapchat: '#FFFC00', bluesky: '#1185FE', tumblr: '#6A8CB4', loom: '#625DF5',
+    streamable: '#0F90FA', newgrounds: '#FDA238' };
+(function buildMarquee() {
+    const items = [...document.querySelectorAll('ul.services li.ok')];
+    items.forEach(li => { const c = SERVICE_COLORS[li.dataset.id]; if (c) li.style.setProperty('--c', c); });
+    if (!items.length) return;
+    const chips = items.map(li => '<span class="chip"><i style="--c:' + (SERVICE_COLORS[li.dataset.id] || '#22D3EE') + '"></i>' + esc(li.firstChild.textContent.trim()) + '</span>').join('');
+    // Лента повторена дважды, чтобы прокрутка на половину ширины шла без шва.
+    $('marquee').innerHTML = '<div class="track">' + chips + chips + '</div>';
+})();
 
 // ---------- разделы: главная, оферта, правообладателям ----------
 const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders', premium: '/premium', library: '/library' };
@@ -126,13 +178,15 @@ function showView(v) {
     const slot = v === 'library' ? $('lib-slot') : $('home-slot');
     if ($('player').parentElement !== slot) slot.appendChild($('player'));
     if (v === 'library') drawLibrary();
-    document.querySelectorAll('.side-nav a').forEach(a => a.classList.toggle('on', a.dataset.nav === v));
+    document.querySelectorAll('.side-nav a, .topnav a, .tabbar a').forEach(a => a.classList.toggle('on', a.dataset.nav === v));
+    if (TG) TG.BackButton[v === 'home' ? 'hide' : 'show']();
     window.scrollTo(0, 0);
 }
 document.addEventListener('click', e => {
     const a = e.target.closest('a[data-nav]');
     if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
+    setSide(false);
     const v = a.dataset.nav;
     if (location.pathname !== VIEWS[v]) history.pushState(null, '', VIEWS[v]);
     showView(v);
@@ -687,6 +741,38 @@ $('install').addEventListener('click', async () => {
 });
 $('ios-close').addEventListener('click', () => { $('ios-modal').hidden = true; });
 $('ios-modal').addEventListener('click', e => { if (e.target.id === 'ios-modal') $('ios-modal').hidden = true; });
+
+// ---------- плеер во весь экран ----------
+// Порядок: Fullscreen API для всего плеера (с кнопками и очередью); на iPhone — встроенный
+// полноэкранный режим видео; иначе (например, Telegram без Fullscreen API) плеер растягивается
+// на всё окно средствами страницы, а Telegram дополнительно прячет свою шапку.
+function fsActive() { return !!(document.fullscreenElement || document.webkitFullscreenElement || $('player').classList.contains('fs')); }
+function setPageFs(on) {
+    $('player').classList.toggle('fs', on);
+    document.body.classList.toggle('fs-lock', on);
+    if (TG && TG.isVersionAtLeast && TG.isVersionAtLeast('8.0')) {
+        try { if (on) TG.requestFullscreen(); else if (TG.isFullscreen) TG.exitFullscreen(); } catch (_) { /* старый Telegram */ }
+    }
+    $('pl-fs').title = t(fsActive() ? 'exitFullscreen' : 'fullscreen');
+}
+function exitFs() {
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    else if (document.webkitFullscreenElement) document.webkitExitFullscreen();
+    if ($('player').classList.contains('fs')) setPageFs(false);
+}
+function toggleFs() {
+    if (fsActive()) { exitFs(); return; }
+    const p = $('player'), v = $('player-body').querySelector('video');
+    if (!TG && document.fullscreenEnabled && p.requestFullscreen) p.requestFullscreen().catch(() => setPageFs(true));
+    else if (!TG && document.webkitFullscreenEnabled && p.webkitRequestFullscreen) p.webkitRequestFullscreen();
+    else if (!TG && v && v.webkitEnterFullscreen) v.webkitEnterFullscreen();
+    else setPageFs(true);
+}
+$('pl-fs').addEventListener('click', toggleFs);
+$('player-body').addEventListener('dblclick', e => { if (e.target.closest('video, img')) { e.preventDefault(); toggleFs(); } });
+$('player-close').addEventListener('click', exitFs);
+['fullscreenchange', 'webkitfullscreenchange'].forEach(ev => document.addEventListener(ev, () => { $('pl-fs').title = t(fsActive() ? 'exitFullscreen' : 'fullscreen'); }));
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('player').classList.contains('fs')) setPageFs(false); });
 
 // ---------- старт ----------
 // После всех скриптов страницы: плеер и медиатека описаны в library.js.
