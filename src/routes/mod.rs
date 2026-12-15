@@ -17,6 +17,7 @@ mod source;
 pub mod merge;
 mod convert;
 pub mod subtitles;
+pub mod summary;
 pub mod assets;
 mod blocklist;
 pub mod weather;

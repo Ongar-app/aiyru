@@ -615,8 +615,9 @@ function subsPanel(data) {
         '<select id="sub-tl">' + tlOpts + '</select>' +
         '<select id="sub-fmt"><option value="srt">SRT</option><option value="vtt">VTT</option><option value="txt">' + esc(t('subTxt')) + '</option></select>' +
         '<button type="button" class="btn btn-plain" id="sub-dl">⬇ ' + esc(t('subDl')) + '</button>' +
-        '<button type="button" class="btn btn-plain" id="sub-play">▶ ' + esc(t('subPlay')) + '</button></div>' +
-        '<p class="meta" id="sub-msg"></p></div>');
+        '<button type="button" class="btn btn-plain" id="sub-play">▶ ' + esc(t('subPlay')) + '</button>' +
+        (PLAN && PLAN.ai ? '<button type="button" class="btn btn-plain" id="sub-ai">✨ ' + esc(t('aiBtn')) + (prem ? '' : ' 👑') + '</button>' : '') +
+        '</div><p class="meta" id="sub-msg"></p><div class="msg info" id="sub-ai-out" hidden></div></div>');
     const drawTr = () => {
         const tr = tracks[Number($('sub-track').value)];
         $('sub-tl').disabled = !tr || !tr.translatable;
@@ -645,6 +646,30 @@ function subsPanel(data) {
             setTimeout(() => URL.revokeObjectURL(u), 60000);
             $('sub-msg').textContent = t('subDone');
         } catch (e) { $('sub-msg').textContent = e.message; }
+    };
+    const ai = $('sub-ai');
+    if (ai) ai.onclick = async () => {
+        if (!isPremium()) { $('sub-msg').textContent = t('aiPremium'); return; }
+        const tr = tracks[Number($('sub-track').value)];
+        const out = $('sub-ai-out');
+        ai.disabled = true;
+        $('sub-msg').textContent = t('aiWait');
+        try {
+            const res = await fetch('/summary', {
+                method: 'POST',
+                headers: planHeaders({ 'Content-Type': 'application/json' }),
+                body: JSON.stringify({ url: tr.url, lang: LANG, title: data.title || data.filename || '' }),
+            });
+            let r = {};
+            try { r = await res.json(); } catch (_) {}
+            if (!res.ok || !r.summary) throw new Error(r.error || t('pFail'));
+            out.innerHTML = '<b>✨ ' + esc(t('aiTitle')) + '</b><div style="white-space:pre-line;margin-top:6px">' + esc(r.summary) + '</div>' +
+                '<p class="meta" style="margin:8px 0 0">' + esc(t('aiNote')) + ' <button type="button" class="btn btn-plain" id="sub-ai-copy" style="padding:4px 10px;font-size:14px">' + esc(t('aiCopy')) + '</button></p>';
+            out.hidden = false;
+            $('sub-ai-copy').onclick = () => { navigator.clipboard && navigator.clipboard.writeText(r.summary); $('sub-ai-copy').textContent = '✓'; };
+            $('sub-msg').textContent = '';
+        } catch (e) { $('sub-msg').textContent = e.message; }
+        ai.disabled = false;
     };
     $('sub-play').onclick = async () => {
         if (!Player.hasVideo()) { $('sub-msg').textContent = t('subNoVideo'); return; }
