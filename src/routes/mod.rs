@@ -1,5 +1,5 @@
 use axum::{
-    extract::State,
+    extract::{ConnectInfo, State},
     http::{StatusCode, HeaderMap, header},
     response::{IntoResponse, Response, Json},
 };
@@ -8,6 +8,8 @@ use std::sync::Arc;
 use crate::ui;
 use crate::processing;
 use crate::AppState;
+use crate::plan;
+use std::net::SocketAddr;
 
 mod safe_url;
 mod source;
@@ -62,7 +64,16 @@ pub async fn root_handler(
     }
 }
 
-// GET /offer и /rightholders — та же страница, открытая на нужном разделе.
+// GET /plan — какой тариф у пользователя и сколько скачиваний осталось.
+pub async fn plan_handler(
+    headers: HeaderMap,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+) -> Json<serde_json::Value> {
+    let p = plan::from_headers(&headers);
+    Json(plan::describe(&p, &plan::client_id(&headers, Some(peer))))
+}
+
+// GET /offer, /rightholders, /premium — та же страница, открытая на нужном разделе.
 pub async fn page_handler(state: State<Arc<AppState>>) -> Response {
     let mut headers = HeaderMap::new();
     headers.insert(header::ACCEPT, header::HeaderValue::from_static("text/html"));
@@ -72,7 +83,9 @@ pub async fn page_handler(state: State<Arc<AppState>>) -> Response {
 // POST / — основной обработчик
 pub async fn main_handler(
     State(state): State<Arc<AppState>>,
-    Json(request): Json<serde_json::Value>,
+    headers: HeaderMap,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    Json(mut request): Json<serde_json::Value>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     let url = match request.get("url").and_then(|v| v.as_str()) {
         Some(u) => u.to_string(),
@@ -98,8 +111,38 @@ pub async fn main_handler(
         );
     }
 
+    // Тариф: на бесплатном качество до 1080p и дневной лимит.
+    let user_plan = plan::from_headers(&headers);
+    let wanted = request.get("videoQuality").and_then(|v| v.as_str()).unwrap_or("1080").to_string();
+    let (quality, limited) = plan::allowed_quality(&user_plan, &wanted);
+    if limited {
+        request["videoQuality"] = json!(quality);
+    }
+    let client = plan::client_id(&headers, Some(peer));
+    if !user_plan.premium {
+        if plan::limit_reached(&client, plan::free_daily_limit()) {
+            return (
+                StatusCode::OK,
+                Json(json!({
+                    "status": "error",
+                    "error": {
+                        "code": "error.api.limit.daily",
+                        "context": { "limit": plan::free_daily_limit() }
+                    }
+                })),
+            );
+        }
+    }
+
     let config = state.config.read().await;
-    let result = processing::process_request(&url, &request, &config).await;
+    let mut result = processing::process_request(&url, &request, &config).await;
+    let ok = result.get("status").and_then(|s| s.as_str()) != Some("error");
+    if ok && !user_plan.premium {
+        plan::count_download(&client);
+    }
+    if let (true, true, Some(obj)) = (limited, ok, result.as_object_mut()) {
+        obj.insert("limited".into(), json!({ "quality": plan::FREE_MAX_QUALITY }));
+    }
 
     (StatusCode::OK, Json(result))
 }

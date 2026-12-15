@@ -2,6 +2,7 @@ mod config;
 mod ui;
 mod routes;
 mod processing;
+mod plan;
 
 use axum::{Router, routing::{get, post}};
 use config::Config;
@@ -28,6 +29,20 @@ async fn main() {
 
     if let Err(e) = dotenvy::dotenv() {
         tracing::warn!(".env файл не найден: {}", e);
+    }
+
+    // aiyru issue-code 30 — выпустить премиум-код на 30 дней.
+    let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("issue-code") {
+        let days: i64 = args.get(2).and_then(|d| d.parse().ok()).unwrap_or(30);
+        match std::env::var("PREMIUM_SECRET").ok().filter(|s| s.len() >= 16) {
+            Some(secret) => println!("{}", plan::issue_code(&secret, days)),
+            None => {
+                eprintln!("Задайте PREMIUM_SECRET (не короче 16 символов) в .env");
+                std::process::exit(1);
+            }
+        }
+        return;
     }
 
     let config = Config::from_env();
@@ -72,6 +87,8 @@ async fn main() {
         .route("/merge/file", get(routes::merge::file_handler))
         .route("/offer", get(routes::page_handler))
         .route("/rightholders", get(routes::page_handler))
+        .route("/premium", get(routes::page_handler))
+        .route("/plan", get(routes::plan_handler))
         .route("/weather", get(routes::weather::weather_handler))
         .route("/assets/:name", get(routes::assets::asset_handler))
         .route("/manifest.webmanifest", get(routes::pwa::manifest_handler))
@@ -94,5 +111,7 @@ async fn main() {
             std::process::exit(1);
         }
     };
-    axum::serve(listener, app).await.unwrap();
+    axum::serve(listener, app.into_make_service_with_connect_info::<std::net::SocketAddr>())
+        .await
+        .unwrap();
 }
