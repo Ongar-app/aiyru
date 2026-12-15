@@ -21,7 +21,7 @@ const $ = id => document.getElementById(id);
 // Скрипт Telegram подключается только когда страницу открыл сам Telegram (он передаёт
 // tgWebAppData в адресе). Дальше: цвета шапки, безопасные зоны, кнопка «Назад», язык.
 let TG = null;
-function bgColor() { return getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#FFF8F2'; }
+function bgColor() { return getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#EAF5FD'; }
 function paintTelegram() {
     if (!TG || !TG.isVersionAtLeast) return;
     try {

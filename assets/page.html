@@ -7,10 +7,10 @@
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icon-180.png">
-    <meta name="theme-color" content="#FFF8F2" id="theme-color">
+    <meta name="theme-color" content="#EAF5FD" id="theme-color">
     <script>
         // Тему ставим до отрисовки, чтобы страница не мигала другим цветом.
-        (function () { var t = localStorage.getItem('aiyru.theme'); document.documentElement.dataset.theme = /^(sunrise|terracotta|peach|lavender|sky|aurora)$/.test(t || '') ? t : 'sunrise'; })();
+        (function () { var t = localStorage.getItem('aiyru.theme'); document.documentElement.dataset.theme = /^(sunrise|terracotta|peach|lavender|sky|skydeep|aurora)$/.test(t || '') ? t : 'sky'; })();
     </script>
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
@@ -77,6 +77,17 @@
             --off-bg: #D4E6F6; --off-ink: #7F9BB8;
             --core-1: #FFFFFF; --core-2: #1E7FE0; --blob1: #FFFFFF; --blob2: #FFFFFF; --blob3: #FFFFFF; --sky-a: 1; --stars: none;
         }
+        [data-theme="skydeep"] {
+            color-scheme: dark;
+            --bg: #0F56DA; --ink: #FFFFFF; --muted: #D3E4FF; --placeholder: #A9C6F2;
+            --violet: #FF9F1C; --violet-l: #FFD34D; --cyan: #FF6B1A; --pink: #FFC2D1; --peach: #FFD34D;
+            --ok: #8CF5C2; --err: #FFB4B4; --ok-ink: #C9FFE4; --err-ink: #FFD6D6; --info-ink: #E3EEFF; --doc-ink: #EAF2FF;
+            --card-bg: rgba(10, 50, 150, .34); --field-bg: rgba(255, 255, 255, .16); --field-solid: #1A57C9;
+            --panel: rgba(12, 50, 140, .92); --panel-solid: #0E3FA6; --panel-half: rgba(12, 50, 140, .5); --top-bg: rgba(10, 50, 170, .35);
+            --cue-bg: rgba(0, 10, 40, .75); --scrim: rgba(0, 15, 60, .45); --shadow-c: rgba(0, 20, 80, .35); --hi: rgba(255, 255, 255, .25);
+            --off-bg: rgba(255, 255, 255, .22); --off-ink: #CFE0FF;
+            --core-1: #FFFFFF; --core-2: #FF9F1C; --blob1: #FFFFFF; --blob2: #FFFFFF; --blob3: #FFFFFF; --sky-a: 1; --stars: none;
+        }
         [data-theme="aurora"] {
             color-scheme: dark;
             --bg: #07070F; --ink: #F5F5FF; --muted: #A1A1C2; --placeholder: #7D7DA0;
@@ -123,17 +134,41 @@
         /* «Небо»: голубой градиент как на фото и медленно плывущие облака */
         .sky .cloud { display: none; }
         [data-theme="sky"] .sky { background: linear-gradient(180deg, #3F8EE0 0%, #6EAFEB 22%, #A6D0F3 48%, #D7EAFA 75%, #EEF7FE 100%); }
-        [data-theme="sky"] .sky .blob { display: none; }
-        [data-theme="sky"] .sky .cloud { display: block; position: absolute; border-radius: 50%; background: #fff; filter: blur(18px); opacity: .85; animation: cloud 70s linear infinite; }
-        [data-theme="sky"] .sky .cloud::before, [data-theme="sky"] .sky .cloud::after { content: ""; position: absolute; border-radius: 50%; background: #fff; }
-        [data-theme="sky"] .sky .cloud::before { width: 60%; height: 140%; left: 12%; top: -55%; }
-        [data-theme="sky"] .sky .cloud::after { width: 45%; height: 115%; right: 10%; top: -35%; }
-        .sky .c1 { width: 340px; height: 90px; top: 9%; left: -10%; animation-duration: 90s !important; }
-        .sky .c2 { width: 260px; height: 70px; top: 30%; left: 55%; animation-duration: 120s !important; animation-delay: -40s !important; opacity: .7 !important; }
-        .sky .c3 { width: 420px; height: 110px; top: 58%; left: 10%; animation-duration: 140s !important; animation-delay: -80s !important; }
-        .sky .c4 { width: 220px; height: 60px; top: 80%; left: 70%; animation-duration: 100s !important; animation-delay: -20s !important; opacity: .75 !important; }
+        [data-theme="skydeep"] .sky { background: linear-gradient(180deg, #0A3CC2 0%, #0F56DA 30%, #1F74E6 60%, #4A9BF0 85%, #7DBBF6 100%); }
+        :is([data-theme="sky"], [data-theme="skydeep"]) .sky .blob { display: none; }
+        /* Кучевое облако: несколько белых «шапок» с лёгкой тенью снизу, медленно плывёт */
+        :is([data-theme="sky"], [data-theme="skydeep"]) .sky .cloud { display: block; position: absolute; filter: blur(5px); opacity: .95; animation: cloud 120s linear infinite;
+            background:
+                radial-gradient(circle at 22% 66%, #fff 0 17%, transparent 17.5%),
+                radial-gradient(circle at 38% 44%, #fff 0 24%, transparent 24.5%),
+                radial-gradient(circle at 58% 36%, #fff 0 27%, transparent 27.5%),
+                radial-gradient(circle at 76% 56%, #fff 0 19%, transparent 19.5%),
+                radial-gradient(circle at 88% 72%, #F3F7FD 0 12%, transparent 12.5%),
+                radial-gradient(ellipse 46% 22% at 52% 78%, #E3ECF8 0 99%, transparent 100%); }
+        .sky .c1 { width: 520px; height: 240px; top: 4%; left: -12%; animation-duration: 160s !important; }
+        .sky .c2 { width: 380px; height: 170px; top: 26%; left: 60%; animation-duration: 200s !important; animation-delay: -70s !important; opacity: .8 !important; }
+        .sky .c3 { width: 760px; height: 330px; top: 52%; left: 5%; animation-duration: 240s !important; animation-delay: -150s !important; }
+        .sky .c4 { width: 600px; height: 270px; top: 76%; left: 55%; animation-duration: 190s !important; animation-delay: -30s !important; }
         [data-theme="sky"] h1.title .accent { background: none; color: #fff; -webkit-text-fill-color: #fff; text-shadow: 0 2px 14px rgba(14, 42, 77, .45), 0 0 2px rgba(14, 42, 77, .3); animation: none; }
-        @keyframes cloud { from { transform: translateX(-30vw); } to { transform: translateX(110vw); } }
+        [data-theme="skydeep"] h1.title .accent { background: none; color: #FFD34D; -webkit-text-fill-color: #FFD34D; text-shadow: 0 2px 16px rgba(0, 20, 80, .5); animation: none; }
+        [data-theme="skydeep"] h1.title, [data-theme="skydeep"] .lead { text-shadow: 0 1px 10px rgba(0, 20, 80, .35); }
+        @media (max-width: 860px) { .sky .c1 { width: 340px; height: 160px; } .sky .c2 { width: 260px; height: 120px; } .sky .c3 { width: 480px; height: 210px; } .sky .c4 { width: 400px; height: 180px; } }
+        /* «Синее небо»: облака кучевые внизу и по краям, как на фото, чтобы не мешать тексту */
+        [data-theme="skydeep"] .sky .cloud { animation: puff 18s ease-in-out infinite alternate !important; }
+        [data-theme="skydeep"] .sky .c1 { top: -8%; left: auto; right: -14%; }
+        [data-theme="skydeep"] .sky .c2 { top: auto; bottom: 18%; left: -18%; animation-delay: -6s !important; }
+        [data-theme="skydeep"] .sky .c3 { top: auto; bottom: -16%; left: -10%; animation-delay: -9s !important; }
+        [data-theme="skydeep"] .sky .c4 { top: auto; bottom: -12%; left: 45%; animation-delay: -3s !important; }
+        @keyframes puff { from { transform: translateX(-24px) scale(1); } to { transform: translateX(24px) scale(1.04); } }
+        /* поле ссылки на синем — белое с тёмным текстом */
+        [data-theme="skydeep"] .drop { --ink: #0E2A4D; --muted: #5B7699; --placeholder: #8AA3BE; --field: #FFFFFF; --violet: #FF9F1C; --violet-l: #C25E00;
+            --drop-base: #FFE2B8; color: var(--ink); }
+        [data-theme="skydeep"] .drop input::placeholder { color: #8AA3BE; }
+        [data-theme="skydeep"] .svc-row .chip { background: rgba(8, 44, 140, .72); border-color: rgba(255, 255, 255, .35); color: #fff; backdrop-filter: blur(6px); }
+        [data-theme="skydeep"] .svc-row button.chip { color: #FFD34D; }
+        [data-theme="skydeep"] :is(.terms, .svc, footer, footer a) { color: #fff; text-shadow: 0 1px 6px rgba(0, 25, 90, .9), 0 0 2px rgba(0, 25, 90, .8); }
+        [data-theme="skydeep"] .terms button { color: #FFD34D; }
+        @keyframes cloud { from { transform: translateX(-40vw); } to { transform: translateX(120vw); } }
         .sky .dots { position: absolute; inset: 0; background-image: radial-gradient(color-mix(in srgb, var(--ink) 6%, transparent) 1px, transparent 1px); background-size: 22px 22px; }
         .sky .stars { position: absolute; inset: 0; animation: twinkle 4s ease-in-out infinite; background-image:
             radial-gradient(1.5px 1.5px at 12% 18%, #fff, transparent), radial-gradient(1px 1px at 28% 72%, #cfe, transparent),
@@ -409,7 +444,7 @@
         .themes { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line-2); }
         .themes-top { margin: 0 0 18px; padding: 0 0 14px; border-top: 0; border-bottom: 1px solid var(--line-2); }
         .themes h3 { font-size: 14px; margin: 0 0 10px; color: var(--muted); font-weight: 600; }
-        .themes-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 4px; }
+        .themes-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px 4px; }
         .themes-row button { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 0; background: none; cursor: pointer; font-size: 12px; color: var(--ink); padding: 4px 0; font-family: inherit; }
         .themes-row i { width: 36px; height: 36px; border-radius: 50%; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1); }
         .themes-row button.on i { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--violet); }
@@ -538,11 +573,12 @@
                 <div class="themes themes-top">
                     <h3 data-i18n="themeTitle"></h3>
                     <div class="themes-row">
+                        <button type="button" data-set-theme="sky"><i style="background: radial-gradient(circle at 60% 65%, #fff 0 18%, transparent 30%), linear-gradient(180deg, #3F8EE0, #A6D0F3)"></i><span data-i18n="thSky"></span></button>
+                        <button type="button" data-set-theme="skydeep"><i style="background: radial-gradient(circle at 55% 70%, #fff 0 20%, transparent 32%), linear-gradient(180deg, #0A3CC2, #2E86EE)"></i><span data-i18n="thSkyDeep"></span></button>
                         <button type="button" data-set-theme="sunrise"><i style="background: linear-gradient(135deg, #FF5A3C, #FFA41B)"></i><span data-i18n="thSunrise"></span></button>
                         <button type="button" data-set-theme="terracotta"><i style="background: linear-gradient(135deg, #C2562E, #E2A04A)"></i><span data-i18n="thTerracotta"></span></button>
                         <button type="button" data-set-theme="peach"><i style="background: linear-gradient(135deg, #E8566C, #FF9A5A)"></i><span data-i18n="thPeach"></span></button>
                         <button type="button" data-set-theme="lavender"><i style="background: linear-gradient(135deg, #6D4BFF, #0BB5D4)"></i><span data-i18n="thLavender"></span></button>
-                        <button type="button" data-set-theme="sky"><i style="background: radial-gradient(circle at 60% 65%, #fff 0 18%, transparent 30%), linear-gradient(180deg, #3F8EE0, #A6D0F3)"></i><span data-i18n="thSky"></span></button>
                         <button type="button" data-set-theme="aurora"><i style="background: radial-gradient(circle at 35% 30%, #C4B5FD, #7C5CFF 45%, #07070F 80%)"></i><span data-i18n="thAurora"></span></button>
                     </div>
                 </div>
