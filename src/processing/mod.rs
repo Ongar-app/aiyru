@@ -192,6 +192,7 @@ pub async fn process_request(
     match result {
         Ok(r) => {
             let progressive = r.get("progressive").cloned().filter(|p| !p.is_null());
+            let subtitles = r.get("subtitles").cloned().filter(|p| !p.is_null());
             let is_hls = r.get("isHLS").and_then(|v| v.as_bool()).unwrap_or(false);
             let audio_only_service = r.get("isAudioOnly").and_then(|v| v.as_bool()).unwrap_or(false);
             let input = MatchActionInput {
@@ -215,6 +216,11 @@ pub async fn process_request(
             if let (true, Some(obj)) = (is_hls, out.as_object_mut()) {
                 if obj.get("status").and_then(|s| s.as_str()) == Some("tunnel") {
                     obj.insert("hls".into(), json!(true));
+                }
+            }
+            if let (Some(subs), Some(obj)) = (subtitles, out.as_object_mut()) {
+                if obj.get("status").and_then(|s| s.as_str()) != Some("error") {
+                    obj.insert("subtitles".into(), subs);
                 }
             }
             if let (Some(p), Some(obj)) = (progressive, out.as_object_mut()) {

@@ -83,6 +83,44 @@ struct PlayerResponse {
     playability_status: Option<PlayabilityStatus>,
     #[serde(rename = "responseContext", default)]
     response_context: Option<ResponseContext>,
+    #[serde(default)]
+    captions: Option<serde_json::Value>,
+}
+
+/// Языки, на которые предлагаем авто-перевод субтитров.
+const TRANSLATE_TO: &[&str] = &["kk", "ru", "en"];
+
+/// Субтитры видео: дорожки и языки для авто-перевода YouTube.
+fn subtitles_of(r: &PlayerResponse) -> Option<serde_json::Value> {
+    let list = r.captions.as_ref()?.get("playerCaptionsTracklistRenderer")?;
+    let name = |v: &serde_json::Value| -> String {
+        v.get("simpleText").and_then(|s| s.as_str()).map(str::to_string).unwrap_or_else(|| {
+            v.get("runs").and_then(|r| r.as_array()).map(|runs| {
+                runs.iter().filter_map(|x| x.get("text").and_then(|t| t.as_str())).collect()
+            }).unwrap_or_default()
+        })
+    };
+    let tracks: Vec<serde_json::Value> = list.get("captionTracks")?.as_array()?.iter().filter_map(|t| {
+        let url = t.get("baseUrl")?.as_str()?;
+        let url = if url.starts_with('/') { format!("https://www.youtube.com{url}") } else { url.to_string() };
+        Some(json!({
+            "url": url,
+            "lang": t.get("languageCode").and_then(|l| l.as_str()).unwrap_or(""),
+            "name": t.get("name").map(name).unwrap_or_default(),
+            "auto": t.get("kind").and_then(|k| k.as_str()) == Some("asr"),
+            "translatable": t.get("isTranslatable").and_then(|b| b.as_bool()).unwrap_or(false),
+        }))
+    }).collect();
+    if tracks.is_empty() {
+        return None;
+    }
+    let available: Vec<&str> = list.get("translationLanguages").and_then(|l| l.as_array())
+        .map(|l| l.iter().filter_map(|x| x.get("languageCode").and_then(|c| c.as_str())).collect())
+        .unwrap_or_default();
+    let translate: Vec<&str> = TRANSLATE_TO.iter().copied()
+        .filter(|l| available.is_empty() || available.contains(l))
+        .collect();
+    Some(json!({ "tracks": tracks, "translate": translate }))
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -317,7 +355,28 @@ pub async fn youtube_handler(
         Ok(f) => (f.response, f.direct_ok),
         Err(code) => return Ok(json!({ "error": code })),
     };
+    let subtitles = subtitles_of(&player_response);
+    let mut out = build(player_response, direct_ok, video_id, quality, codec, container, is_audio_only, is_audio_muted, youtube_hls)?;
+    if let (Some(subs), Some(obj)) = (subtitles, out.as_object_mut()) {
+        if !obj.contains_key("error") {
+            obj.insert("subtitles".into(), subs);
+        }
+    }
+    Ok(out)
+}
 
+#[allow(clippy::too_many_arguments)]
+fn build(
+    player_response: PlayerResponse,
+    direct_ok: bool,
+    video_id: &str,
+    quality: &str,
+    codec: &str,
+    container: &str,
+    is_audio_only: bool,
+    is_audio_muted: bool,
+    youtube_hls: bool,
+) -> Result<serde_json::Value, String> {
     let streaming_data = player_response.streaming_data.ok_or("fetch.empty")?;
 
     // HLS: если попросили, или если прямые ссылки не работают.
