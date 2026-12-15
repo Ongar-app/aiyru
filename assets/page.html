@@ -134,6 +134,19 @@
         button.dl { border: none; font-size: 16px; cursor: pointer; }
         button.dl:disabled { background: #94A38A; cursor: wait; }
         .meta { color: var(--muted); font-size: 14px; }
+        button.dl.play { background: var(--brown); }
+        button.dl.play:hover { background: var(--brown-deep); }
+        .player { margin-top: 18px; padding: 14px; border-radius: 10px; background: #2A1810; color: #F6EBDD; border: 1px solid var(--gold-mid); }
+        .player[hidden] { display: none; }
+        .player-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
+        .player-ic { color: var(--gold-mid); }
+        .player-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+        .player .url-clear { position: static; transform: none; color: #E6D3B8; flex: 0 0 auto; }
+        .player .url-clear:hover { background: #4A2E20; color: #fff; }
+        .player-body video, .player-body img { display: block; width: 100%; max-height: 70vh; border-radius: 6px; background: #000; object-fit: contain; }
+        .player-body audio { display: block; width: 100%; }
+        .player .meta { color: #E6D3B8; margin: 8px 0 0; }
+        .player .meta:empty { display: none; }
         .progress { margin-top: 12px; }
         .bar-p { height: 10px; background: #EDE3D3; border-radius: 5px; overflow: hidden; }
         .bar-p > div { height: 100%; width: 0; background: var(--gold-mid); transition: width .5s; }
@@ -255,6 +268,15 @@
                             </div>
                         </form>
                         <div id="result"></div>
+                        <div id="player" class="player" hidden>
+                            <div class="player-head">
+                                <span class="player-ic">▶</span>
+                                <span class="player-title" id="player-title"></span>
+                                <button id="player-close" class="url-clear on" type="button" data-i18n-title="closePlayer">×</button>
+                            </div>
+                            <div id="player-body" class="player-body"></div>
+                            <p class="meta" id="player-note"></p>
+                        </div>
                     </div>
                 </section>
 

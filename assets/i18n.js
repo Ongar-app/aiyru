@@ -41,6 +41,10 @@ ru: {
     pMerge: 'Склеиваю видео и звук…', pDone: 'Готово! Файл сохраняется в загрузки браузера.',
     pFail: 'Не получилось.', pServerErr: 'Сервер ответил ошибкой ({0}). Посмотрите окно Aiyru.',
     pCantStart: 'Не удалось начать.', mb: 'МБ',
+    pTake: 'Передаю файл в браузер: {0} из {1} ({2}%)', saveAgain: 'Сохранить ещё раз',
+    play: 'Смотреть', show: 'Показать', closePlayer: 'Закрыть плеер',
+    playerBig: 'Файл больше 1,5 ГБ, поэтому он только сохраняется в загрузки. Откройте его оттуда.',
+    playerErr: 'Браузер не может воспроизвести этот файл. Скачайте его и откройте в плеере на компьютере.',
     wxOff: 'погода недоступна', wind: 'ветер', ms: 'м/с', feels: 'ощущается как', hum: 'влажность',
     err: {
         'error.api.link.missing': 'Вставьте ссылку.',
@@ -128,6 +132,10 @@ kk: {
     pMerge: 'Бейне мен дыбыс біріктірілуде…', pDone: 'Дайын! Файл браузердің жүктемелеріне сақталуда.',
     pFail: 'Болмады.', pServerErr: 'Сервер қатемен жауап берді ({0}). Aiyru терезесін қараңыз.',
     pCantStart: 'Бастау мүмкін болмады.', mb: 'МБ',
+    pTake: 'Файл браузерге берілуде: {1} ішінен {0} ({2}%)', saveAgain: 'Қайта сақтау',
+    play: 'Көру', show: 'Көрсету', closePlayer: 'Ойнатқышты жабу',
+    playerBig: 'Файл 1,5 ГБ-тан үлкен, сондықтан тек жүктемелерге сақталады. Оны сол жерден ашыңыз.',
+    playerErr: 'Браузер бұл файлды ойната алмайды. Оны жүктеп алып, компьютердегі ойнатқышта ашыңыз.',
     wxOff: 'ауа райы қолжетімсіз', wind: 'жел', ms: 'м/с', feels: 'сезілуі', hum: 'ылғалдылық',
     err: {
         'error.api.link.missing': 'Сілтемені қойыңыз.',
@@ -215,6 +223,10 @@ en: {
     pMerge: 'Joining video and sound…', pDone: 'Done! The file is being saved to your browser downloads.',
     pFail: 'It did not work.', pServerErr: 'The server returned an error ({0}). Check the Aiyru window.',
     pCantStart: 'Could not start.', mb: 'MB',
+    pTake: 'Passing the file to the browser: {0} of {1} ({2}%)', saveAgain: 'Save again',
+    play: 'Play', show: 'Show', closePlayer: 'Close player',
+    playerBig: 'The file is over 1.5 GB, so it is only saved to your downloads. Open it from there.',
+    playerErr: 'The browser cannot play this file. Download it and open it in a media player.',
     wxOff: 'weather unavailable', wind: 'wind', ms: 'm/s', feels: 'feels like', hum: 'humidity',
     err: {
         'error.api.link.missing': 'Paste a link.',
