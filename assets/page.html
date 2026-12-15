@@ -165,6 +165,20 @@
         .doc .para { margin: 0 0 12px; }
         .doc ul, .doc ol { margin: 6px 0; padding-left: 22px; }
         .doc .edition { color: var(--muted); font-size: 14px; }
+        /* ---------- премиум ---------- */
+        .prem { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; color: #F6E5B5; border: 1px solid rgba(212, 180, 110, .7);
+                border-radius: 6px; padding: 6px 11px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+        .prem:hover { background: rgba(212, 180, 110, .18); }
+        .prem.on { background: linear-gradient(180deg, #F6E5B5, #D4B46E 60%, #B8964F); color: var(--brown-deep); border-color: transparent; }
+        table.plans { width: 100%; border-collapse: collapse; margin: 16px 0; font-size: 15px; }
+        table.plans th, table.plans td { padding: 10px 12px; border-bottom: 1px solid #EDE3D3; text-align: left; vertical-align: top; }
+        table.plans th { font-family: 'Lora', Georgia, serif; color: var(--brown); font-size: 17px; }
+        table.plans td + td, table.plans th + th { text-align: center; width: 26%; }
+        table.plans .paid { background: #FFF8EA; }
+        .prem-status { margin: 14px 0; }
+        .prem-code { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+        .prem-code input { flex: 1 1 240px; padding: 11px 14px; font-size: 16px; border: 1px solid #D8C9B0; border-radius: 8px; background: #FFFDF9; letter-spacing: .04em; }
+        .crown { color: var(--gold-dark); font-size: 13px; font-weight: 600; }
         .back { display: inline-block; margin-bottom: 14px; text-decoration: none; }
         .view[hidden] { display: none; }
 
@@ -203,6 +217,7 @@
             <div class="hdr-sep" id="wx-sep" hidden></div>
             <div class="hdr-item clock"><div class="time" id="time">00:00</div><div class="date" id="date"></div></div>
             <div class="hdr-sep"></div>
+            <a class="prem" id="prem-badge" href="/premium" data-nav="premium">👑 <span id="prem-text"></span></a>
             <button type="button" class="install" id="install" data-i18n-title="installHint" hidden>
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="1.5" width="8" height="13" rx="1.6"/><path d="M8 4.5v5M5.8 7.5L8 9.7l2.2-2.2"/></svg>
                 <span data-i18n="install"></span>
@@ -226,6 +241,7 @@
                 <nav class="side-nav">
                     <a href="/" data-nav="home" data-i18n="navHome"></a>
                     <a href="/offer" data-nav="offer" data-i18n="navOffer"></a>
+                    <a href="/premium" data-nav="premium" data-i18n="navPremium"></a>
                     <a href="/rightholders" data-nav="rights" data-i18n="navRights"></a>
                     <a href="https://github.com/Ongar-app/aiyru" target="_blank" rel="noopener" data-i18n="navSource"></a>
                 </nav>
@@ -256,9 +272,10 @@
                                 <label><input type="radio" name="mode" value="mute"> <span data-i18n="modeMute"></span></label>
                                 <label><span data-i18n="quality"></span>
                                     <select id="quality">
-                                        <option value="max" data-i18n="qMax"></option>
-                                        <option value="2160">2160p</option>
-                                        <option value="1440">1440p</option>
+                                        <option value="max" data-q="qMax" data-prem></option>
+                                        <option value="4320" data-q="4320p (8K)" data-prem></option>
+                                        <option value="2160" data-q="2160p (4K)" data-prem></option>
+                                        <option value="1440" data-q="1440p" data-prem></option>
                                         <option value="1080" selected>1080p</option>
                                         <option value="720">720p</option>
                                         <option value="480">480p</option>
@@ -285,6 +302,11 @@
                     <div class="card" id="offer-page"></div>
                 </section>
 
+                <section class="view doc" id="view-premium" hidden>
+                    <a class="back" href="/" data-nav="home" data-i18n="back"></a>
+                    <div class="card" id="premium-page"></div>
+                </section>
+
                 <section class="view doc" id="view-rights" hidden>
                     <a class="back" href="/" data-nav="home" data-i18n="back"></a>
                     <div class="card" id="rights-page"></div>
@@ -292,6 +314,7 @@
 
                 <footer>
                     <a href="/offer" data-nav="offer" data-i18n="navOffer"></a>
+                    <a href="/premium" data-nav="premium" data-i18n="navPremium"></a>
                     <a href="/rightholders" data-nav="rights" data-i18n="navRights"></a>
                     <a href="https://github.com/Ongar-app/aiyru" target="_blank" rel="noopener" data-i18n="navSource"></a>
                     <span class="meta"><span data-i18n="version"></span> {{VERSION}} · {{API_URL}}</span>

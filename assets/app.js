@@ -30,6 +30,7 @@ function applyLang() {
     drawDocs();
     drawClock();
     drawWeather();
+    drawPlan();
     $('ios-steps').innerHTML = t('iosSteps').replace('{SHARE}', SHARE_ICON);
     // Перерисовываем результат на новом языке, если не идёт скачивание.
     if (lastRender && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode, false);
@@ -109,9 +110,10 @@ $('side-toggle').addEventListener('click', () => {
 });
 
 // ---------- разделы: главная, оферта, правообладателям ----------
-const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders' };
+const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders', premium: '/premium' };
 function viewFromPath() {
     if (location.pathname.startsWith('/offer')) return 'offer';
+    if (location.pathname.startsWith('/premium')) return 'premium';
     if (location.pathname.startsWith('/rightholders')) return 'rights';
     return 'home';
 }
@@ -147,6 +149,75 @@ function drawDocs() {
     const pb = $('offer-page-btn');
     if (pb) pb.addEventListener('click', () => openOffer(false));
     $('rights-page').innerHTML = '<h1 class="title" style="font-size:28px">' + esc(t('rightsTitle')) + '</h1>' + docHtml(t('rights'), emailHtml());
+}
+
+// ---------- тарифы: бесплатный и премиум ----------
+// Купленный код хранится только в этом браузере и отправляется серверу с каждым запросом.
+let PLAN = null;
+function premiumCode() { return localStorage.getItem('aiyru.code') || ''; }
+function planHeaders(extra) {
+    const h = Object.assign({}, extra || {});
+    const code = premiumCode();
+    if (code) h['X-Aiyru-Code'] = code;
+    return h;
+}
+function isPremium() { return !!(PLAN && PLAN.premium); }
+async function loadPlan(code) {
+    const headers = code !== undefined ? (code ? { 'X-Aiyru-Code': code } : {}) : planHeaders();
+    try { return await (await fetch('/plan', { headers })).json(); } catch (_) { return null; }
+}
+async function refreshPlan() {
+    const p = await loadPlan();
+    if (p) PLAN = p;
+    drawPlan();
+}
+function drawPlan() {
+    const on = isPremium();
+    $('prem-badge').classList.toggle('on', on);
+    $('prem-text').textContent = t(on ? 'premiumOn' : 'premiumBtn');
+    // Качество выше 1080p — значок 👑, если премиума нет.
+    document.querySelectorAll('#quality option[data-q]').forEach(o => {
+        const label = o.dataset.q === 'qMax' ? t('qMax') : o.dataset.q;
+        o.textContent = label + (o.hasAttribute('data-prem') && PLAN && !on ? ' 👑' : '');
+    });
+    drawPremiumPage();
+}
+function drawPremiumPage() {
+    const box = $('premium-page');
+    const limit = PLAN && PLAN.free ? PLAN.free.dailyLimit : 30;
+    const rows = t('premRows').map(([name, free, paid]) =>
+        '<tr><td>' + esc(name) + '</td><td>' + esc(free.replace('{LIMIT}', limit)) + '</td><td class="paid">' + esc(paid) + '</td></tr>').join('');
+    let status = '';
+    if (PLAN && PLAN.source === 'all') status = '<div class="msg ok">' + esc(t('premAll')) + '</div>';
+    else if (PLAN && PLAN.premium && PLAN.until) status = '<div class="msg ok">👑 ' + esc(t('premUntil', PLAN.until.split('-').reverse().join('.'))) + '</div>';
+    else if (PLAN && PLAN.free && PLAN.free.dailyLimit > 0)
+        status = '<div class="msg info">' + esc(t('premLeft', Math.max(0, PLAN.free.dailyLimit - PLAN.free.usedToday), PLAN.free.dailyLimit)) + '</div>';
+    const code = premiumCode();
+    box.innerHTML = '<h1 class="title" style="font-size:28px">👑 ' + esc(t('premTitle')) + '</h1>' +
+        '<p class="para">' + esc(t('premLead')) + '</p>' +
+        '<table class="plans"><thead><tr><th></th><th>' + esc(t('premFree')) + '</th><th class="paid">👑 ' + esc(t('premPaid')) + '</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        '<div class="prem-status">' + status + '</div>' +
+        '<p class="para">' + esc(t('premBuy')) + '</p>' +
+        '<label for="prem-input"><b>' + esc(t('premCode')) + '</b></label>' +
+        '<div class="prem-code"><input id="prem-input" autocomplete="off" spellcheck="false" placeholder="' + esc(t('premCodePh')) + '" value="' + esc(code) + '">' +
+        '<button type="button" class="btn btn-main" id="prem-activate">' + esc(t('premActivate')) + '</button>' +
+        (code ? '<button type="button" class="btn btn-plain" id="prem-forget">' + esc(t('premForget')) + '</button>' : '') + '</div>' +
+        '<p class="meta" id="prem-msg"></p>';
+    $('prem-activate').addEventListener('click', activateCode);
+    const f = $('prem-forget');
+    if (f) f.addEventListener('click', () => { localStorage.removeItem('aiyru.code'); refreshPlan(); });
+}
+async function activateCode() {
+    const code = $('prem-input').value.trim().toUpperCase();
+    if (!code) return;
+    const p = await loadPlan(code);
+    if (p && p.premium && p.source === 'code') {
+        localStorage.setItem('aiyru.code', code);
+        PLAN = p;
+        drawPlan();
+    } else {
+        $('prem-msg').textContent = t('premBad');
+    }
 }
 
 // ---------- оферта: без согласия скачать нельзя ----------
@@ -387,6 +458,14 @@ function isPhoto(filename) {
 
 // fresh = false, когда результат просто перерисован на другом языке: плеер не трогаем.
 function render(data, mode, fresh = true) {
+    renderResult(data, mode, fresh);
+    // На бесплатном тарифе качество выше 1080p снижено: говорим об этом.
+    if (data && data.limited && data.status !== 'error') {
+        result.insertAdjacentHTML('beforeend', '<p class="meta">👑 ' + esc(t('limitedQ', data.limited.quality)) +
+            ' <a href="/premium" data-nav="premium">' + esc(t('navPremium')) + '</a></p>');
+    }
+}
+function renderResult(data, mode, fresh) {
     lastRender = { data, mode };
     jobs.length = 0;
     if (!data || data.status === 'error') {
@@ -503,7 +582,7 @@ form.addEventListener('submit', async (e) => {
     try {
         const res = await fetch('/', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+            headers: planHeaders({ 'Content-Type': 'application/json', 'Accept': 'application/json' }),
             body: JSON.stringify({
                 url: url,
                 downloadMode: mode,
@@ -518,6 +597,7 @@ form.addEventListener('submit', async (e) => {
     } finally {
         btn.disabled = false;
         $('go-text').textContent = t('download');
+        if (PLAN && !PLAN.premium) refreshPlan();
     }
 });
 
@@ -558,3 +638,4 @@ $('ios-modal').addEventListener('click', e => { if (e.target.id === 'ios-modal')
 applyLang();
 showView(viewFromPath());
 loadWeather();
+refreshPlan();
