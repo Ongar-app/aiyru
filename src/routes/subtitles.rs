@@ -28,7 +28,7 @@ pub struct Cue {
 }
 
 /// Ссылка на дорожку должна вести на сам YouTube.
-fn track_url(url: &str) -> Option<reqwest::Url> {
+pub fn track_url(url: &str) -> Option<reqwest::Url> {
     let u = reqwest::Url::parse(url).ok()?;
     let host = u.host_str()?;
     (u.scheme() == "https" && (host == "www.youtube.com" || host == "youtube.com") && u.path() == "/api/timedtext").then_some(u)
@@ -100,24 +100,8 @@ pub fn to_text(cues: &[Cue]) -> String {
     out.join("\n") + "\n"
 }
 
-fn err(code: StatusCode, msg: &'static str) -> Response {
-    (code, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], msg).into_response()
-}
-
-// GET /subtitles
-pub async fn handler(headers: HeaderMap, Query(q): Query<SubsQuery>) -> Response {
-    let Some(mut url) = track_url(&q.url) else {
-        return err(StatusCode::BAD_REQUEST, "Неверная ссылка на субтитры.");
-    };
-    let tlang = q.tlang.filter(|l| !l.is_empty());
-    if let Some(l) = &tlang {
-        if !(2..=8).contains(&l.len()) || !l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-            return err(StatusCode::BAD_REQUEST, "Неверный язык перевода.");
-        }
-        if !crate::plan::from_headers(&headers).premium {
-            return err(StatusCode::FORBIDDEN, "Авто-перевод субтитров доступен в Премиуме.");
-        }
-    }
+/// Скачивает дорожку субтитров (с переводом YouTube, если задан tlang).
+pub async fn fetch_cues(mut url: reqwest::Url, tlang: Option<&str>) -> Result<Vec<Cue>, (StatusCode, &'static str)> {
     {
         // Свои fmt и tlang вместо тех, что были в ссылке.
         let kept: Vec<(String, String)> = url
@@ -131,7 +115,7 @@ pub async fn handler(headers: HeaderMap, Query(q): Query<SubsQuery>) -> Response
             qp.append_pair(k, v);
         }
         qp.append_pair("fmt", "json3");
-        if let Some(l) = &tlang {
+        if let Some(l) = tlang {
             qp.append_pair("tlang", l);
         }
     }
@@ -142,25 +126,51 @@ pub async fn handler(headers: HeaderMap, Query(q): Query<SubsQuery>) -> Response
         .build()
     {
         Ok(h) => h,
-        Err(_) => return err(StatusCode::INTERNAL_SERVER_ERROR, "Ошибка сети."),
+        Err(_) => return Err((StatusCode::INTERNAL_SERVER_ERROR, "Ошибка сети.")),
     };
     let res = match http.get(url).send().await {
         Ok(r) => r,
         Err(e) => {
             tracing::warn!("субтитры: {e}");
-            return err(StatusCode::BAD_GATEWAY, "YouTube не ответил.");
+            return Err((StatusCode::BAD_GATEWAY, "YouTube не ответил."));
         }
     };
     if !res.status().is_success() {
         tracing::warn!("субтитры: YouTube ответил {}", res.status());
-        return err(StatusCode::BAD_GATEWAY, "YouTube не отдал субтитры.");
+        return Err((StatusCode::BAD_GATEWAY, "YouTube не отдал субтитры."));
     }
     let text = res.text().await.unwrap_or_default();
     let cues = serde_json::from_str::<Value>(&text).map(|v| parse_json3(&v)).unwrap_or_default();
     if cues.is_empty() {
         tracing::warn!("субтитры: пустой ответ ({} байт)", text.len());
-        return err(StatusCode::BAD_GATEWAY, "YouTube отдал пустые субтитры.");
+        return Err((StatusCode::BAD_GATEWAY, "YouTube отдал пустые субтитры."));
     }
+
+    Ok(cues)
+}
+
+fn err(code: StatusCode, msg: &'static str) -> Response {
+    (code, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], msg).into_response()
+}
+
+// GET /subtitles
+pub async fn handler(headers: HeaderMap, Query(q): Query<SubsQuery>) -> Response {
+    let Some(url) = track_url(&q.url) else {
+        return err(StatusCode::BAD_REQUEST, "Неверная ссылка на субтитры.");
+    };
+    let tlang = q.tlang.filter(|l| !l.is_empty());
+    if let Some(l) = &tlang {
+        if !(2..=8).contains(&l.len()) || !l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return err(StatusCode::BAD_REQUEST, "Неверный язык перевода.");
+        }
+        if !crate::plan::from_headers(&headers).premium {
+            return err(StatusCode::FORBIDDEN, "Авто-перевод субтитров доступен в Премиуме.");
+        }
+    }
+    let cues = match fetch_cues(url, tlang.as_deref()).await {
+        Ok(c) => c,
+        Err((code, msg)) => return err(code, msg),
+    };
 
     let fmt = q.fmt.as_deref().unwrap_or("srt");
     let (body, ext, mime) = match fmt {
