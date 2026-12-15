@@ -173,6 +173,15 @@
         .bt-list { max-height: 420px; overflow-y: auto; }
         .bt-list label { display: flex; gap: 8px; align-items: center; flex: 1 1 auto; min-width: 0; cursor: pointer; }
         .bt-st { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .edit-box { margin-top: 14px; border: 1px dashed #D8C9B0; border-radius: 8px; padding: 8px 12px; }
+        .edit-box[open] { background: #FFFCF6; }
+        .edit-box.on { border-style: solid; border-color: var(--gold-mid); }
+        .edit-box summary { cursor: pointer; font-weight: 500; color: var(--brown); }
+        .edit-box .options { margin-top: 10px; }
+        .edit-time { width: 90px; padding: 6px 8px; font-size: 15px; border: 1px solid #D8C9B0; border-radius: 6px; background: #FFFDF9; }
+        .edit-note { color: #8A2A1E; }
+        .edit-note:empty { display: none; }
+        .crown[hidden] { display: none; }
         .progress { margin-top: 12px; }
         .bar-p { height: 10px; background: #EDE3D3; border-radius: 5px; overflow: hidden; }
         .bar-p > div { height: 100%; width: 0; background: var(--gold-mid); transition: width .5s; }
@@ -310,6 +319,24 @@
                                     </select>
                                 </label>
                             </div>
+                            <details class="edit-box" id="edit-box">
+                                <summary>✂ <span data-i18n="editTitle"></span> <span class="crown" id="edit-crown">👑</span></summary>
+                                <div class="options">
+                                    <label><span data-i18n="editFrom"></span> <input id="edit-start" class="edit-time" placeholder="0:00" autocomplete="off"></label>
+                                    <label><span data-i18n="editTo"></span> <input id="edit-end" class="edit-time" data-i18n-ph="editToPh" autocomplete="off"></label>
+                                    <label><span data-i18n="editFormat"></span>
+                                        <select id="edit-format">
+                                            <option value="" data-i18n="fmtKeep"></option>
+                                            <option value="mp3_320">MP3 320 kbps</option>
+                                            <option value="mp3_128">MP3 128 kbps</option>
+                                            <option value="m4a">M4A (AAC)</option>
+                                            <option value="compress" data-i18n="fmtCompress"></option>
+                                        </select>
+                                    </label>
+                                </div>
+                                <p class="meta" data-i18n="editHint"></p>
+                                <p class="meta edit-note" id="edit-note"></p>
+                            </details>
                         </form>
                         <div id="result"></div>
                         <div id="home-slot">

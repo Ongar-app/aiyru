@@ -11,7 +11,7 @@
 
 use axum::{
     extract::Query,
-    http::{header, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Json, Response},
 };
 use futures_util::StreamExt;
@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
-use super::{attachment, source};
+use super::{attachment, convert, source};
 
 /// Сколько держать готовый, но не забранный файл (или ошибку), прежде чем удалить.
 const DONE_TTL: Duration = Duration::from_secs(15 * 60);
@@ -65,6 +65,8 @@ impl Drop for TempDir {
 enum Stage {
     Downloading,
     Merging,
+    /// Обрезка или конвертация после склейки (Премиум).
+    Converting,
     Ready,
     Failed,
 }
@@ -82,6 +84,11 @@ struct Job {
     finished: Option<Instant>,
     dir: Option<TempDir>,
     hls: bool,
+    /// Что сделать с файлом после склейки.
+    edit: Option<convert::Edit>,
+    /// Сколько миллисекунд уже обработано при конвертации.
+    converted: Arc<AtomicU64>,
+    mime: &'static str,
 }
 
 fn jobs() -> &'static Mutex<HashMap<String, Job>> {
@@ -131,6 +138,8 @@ pub fn start_cleanup() {
 
 fn set_stage(id: &str, stage: Stage, error: Option<String>) {
     if let Some(job) = jobs().lock().unwrap().get_mut(id) {
+        // Файл склеен, но его ещё надо обработать: страница пока ждёт.
+        let stage = if stage == Stage::Ready && job.edit.is_some() { Stage::Converting } else { stage };
         job.stage = stage;
         job.error = error;
         if matches!(stage, Stage::Ready | Stage::Failed) {
@@ -174,7 +183,7 @@ async fn download_to(
     Ok(())
 }
 
-async fn run_job(id: String, video: Option<String>, audio: Option<String>, dir: PathBuf) {
+async fn run_job(id: String, video: Option<String>, audio: Option<String>, whole: bool, dir: PathBuf) {
     let (done, total, filename, out_path) = {
         let map = jobs().lock().unwrap();
         let Some(j) = map.get(&id) else { return };
@@ -225,6 +234,9 @@ async fn run_job(id: String, video: Option<String>, audio: Option<String>, dir: 
         cmd.args(["-map", "0:v:0"]);
         if audio.is_some() {
             cmd.args(["-map", "1:a:0"]);
+        } else if whole {
+            // Обычный файл со звуком (не YouTube): звук оставляем, если он есть.
+            cmd.args(["-map", "0:a:0?"]);
         }
     } else {
         cmd.args(["-map", "0:a:0", "-vn"]);
@@ -318,6 +330,43 @@ async fn run_hls_job(id: String, url: String, mode: String) {
     }
 }
 
+/// Обрезает или конвертирует склеенный файл, если это попросили.
+async fn apply_edit(id: &str) {
+    let (input, edit, audio_only, progress, filename) = {
+        let map = jobs().lock().unwrap();
+        let Some(j) = map.get(id) else { return };
+        if j.stage != Stage::Converting {
+            return;
+        }
+        let Some(edit) = j.edit.clone() else { return };
+        (j.out_path.clone(), edit, j.audio_only, j.converted.clone(), j.filename.clone())
+    };
+    let out = edit.output(audio_only);
+    let output = input.with_file_name(format!("edited.{}", out.ext));
+    tracing::info!("merge[{}]: обрабатываю {} ({:?})", id, filename, edit);
+    match convert::run(&input, &output, &edit, audio_only, progress).await {
+        Ok(()) => {
+            let _ = tokio::fs::remove_file(&input).await;
+            if let Some(j) = jobs().lock().unwrap().get_mut(id) {
+                j.out_path = output;
+                j.filename = convert::rename(&j.filename, out.ext);
+                j.audio_only = out.audio_only;
+                j.mime = out.mime;
+                j.edit = None;
+            }
+            tracing::info!("merge[{}]: обработано", id);
+            set_stage(id, Stage::Ready, None);
+        }
+        Err(e) => {
+            tracing::warn!("merge[{}]: ffmpeg не смог обработать файл: {}", id, e);
+            if let Some(j) = jobs().lock().unwrap().get_mut(id) {
+                j.edit = None;
+            }
+            set_stage(id, Stage::Failed, Some("Не удалось обрезать или конвертировать файл.".into()));
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub struct StartRequest {
     video: Option<String>,
@@ -327,10 +376,22 @@ pub struct StartRequest {
     /// Для HLS: "video" (по умолчанию), "audio" или "mute".
     mode: Option<String>,
     filename: Option<String>,
+    /// Только video: это обычный файл со звуком, звук не отбрасывать.
+    #[serde(default)]
+    whole: bool,
+    /// Вырезать фрагмент или конвертировать (Премиум).
+    edit: Option<convert::Edit>,
 }
 
 // POST /merge/start
-pub async fn start_handler(Json(req): Json<StartRequest>) -> Response {
+pub async fn start_handler(headers: HeaderMap, Json(req): Json<StartRequest>) -> Response {
+    let edit = match req.edit.map(convert::Edit::validated).transpose() {
+        Ok(e) => e.flatten(),
+        Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    };
+    if edit.is_some() && !crate::plan::from_headers(&headers).premium {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Обрезка и конвертация доступны в Премиуме." }))).into_response();
+    }
     let video = req.video.filter(|s| !s.is_empty());
     let audio = req.audio.filter(|s| !s.is_empty());
     let hls = req.hls.filter(|s| !s.is_empty());
@@ -373,13 +434,21 @@ pub async fn start_handler(Json(req): Json<StartRequest>) -> Response {
                 finished: None,
                 dir: Some(TempDir(dir.clone())),
                 hls: hls.is_some(),
+                edit,
+                converted: Arc::new(AtomicU64::new(0)),
+                mime: if audio_only { "audio/mp4" } else { "video/mp4" },
             },
         );
     }
-    match hls {
-        Some(u) => tokio::spawn(run_hls_job(id.clone(), u, mode)),
-        None => tokio::spawn(run_job(id.clone(), video, audio, dir)),
-    };
+    let job_id = id.clone();
+    let whole = req.whole;
+    tokio::spawn(async move {
+        match hls {
+            Some(u) => run_hls_job(job_id.clone(), u, mode).await,
+            None => run_job(job_id.clone(), video, audio, whole, dir).await,
+        }
+        apply_edit(&job_id).await;
+    });
     Json(json!({ "id": id })).into_response()
 }
 
@@ -398,6 +467,7 @@ pub async fn status_handler(Query(q): Query<IdQuery>) -> Response {
     let stage = match j.stage {
         Stage::Downloading => "downloading",
         Stage::Merging => "merging",
+        Stage::Converting => "converting",
         Stage::Ready => "ready",
         Stage::Failed => "failed",
     };
@@ -419,6 +489,7 @@ pub async fn status_handler(Query(q): Query<IdQuery>) -> Response {
         "total": j.total.load(Ordering::Relaxed),
         "size": size,
         "audio": j.audio_only,
+        "converted": j.converted.load(Ordering::Relaxed) as f64 / 1000.0,
         "error": j.error,
     }))
     .into_response()
@@ -459,7 +530,7 @@ pub async fn file_handler(Query(q): Query<IdQuery>) -> Response {
 
     let mut builder = Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, if job.audio_only { "audio/mp4" } else { "video/mp4" });
+        .header(header::CONTENT_TYPE, job.mime);
     if let Some(len) = len {
         builder = builder.header(header::CONTENT_LENGTH, len);
     }
