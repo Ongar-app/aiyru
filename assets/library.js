@@ -139,6 +139,11 @@ const Player = (() => {
                 if (at) el.currentTime = at;
             }, { once: true });
             el.src = srcOf(item);
+            if (item.subs && kind === 'video') {
+                const tr = document.createElement('track');
+                Object.assign(tr, { kind: 'subtitles', src: item.subs.src, label: item.subs.label, srclang: item.subs.lang, default: true });
+                el.appendChild(tr);
+            }
             body.appendChild(el);
             if (autoplay) el.play().catch(() => {});
         }
@@ -291,7 +296,20 @@ const Player = (() => {
     });
     $('player-close').addEventListener('click', close);
 
-    return { open, close, draw: () => { if (idx >= 0) draw(); } };
+    // Субтитры к тому, что сейчас играет (только к видео).
+    function addSubs(src, label, lang) {
+        const item = queue[idx];
+        if (!item || item.kind !== 'video') return false;
+        if (item.subs && item.subs.src !== src) URL.revokeObjectURL(item.subs.src);
+        item.subs = { src, label, lang };
+        const time = el ? el.currentTime : 0;
+        const playing = el && !el.paused;
+        load(idx, playing, time);
+        return true;
+    }
+    const hasVideo = () => !!(queue[idx] && queue[idx].kind === 'video');
+
+    return { open, close, addSubs, hasVideo, draw: () => { if (idx >= 0) draw(); } };
 })();
 
 // ---------- раздел «Медиатека» ----------
@@ -578,4 +596,64 @@ async function loadPlaylist(link, mode) {
     } catch (_) {
         show('error', esc(t('serverDown')));
     }
+}
+
+
+// ---------- субтитры YouTube: скачать и авто-перевод (перевод — в Премиуме) ----------
+const LANG_NAMES = { kk: 'Қазақша', ru: 'Русский', en: 'English' };
+function subsPanel(data) {
+    const subs = data.subtitles;
+    if (!subs || !subs.tracks || !subs.tracks.length) return;
+    // Сначала дорожка на языке интерфейса, потом написанные людьми, потом автоматические.
+    const tracks = subs.tracks.slice().sort((a, b) => (b.lang === LANG) - (a.lang === LANG) || a.auto - b.auto);
+    const prem = isPremium();
+    const trOpts = tracks.map((tr, i) => '<option value="' + i + '">' + esc(tr.name || tr.lang) + (tr.auto ? ' (' + esc(t('subAuto')) + ')' : '') + '</option>').join('');
+    const tlOpts = '<option value="">' + esc(t('subNoTr')) + '</option>' +
+        (subs.translate || []).map(l => '<option value="' + esc(l) + '">' + esc(t('subTo')) + ' ' + esc(LANG_NAMES[l] || l) + (prem ? '' : ' 👑') + '</option>').join('');
+    result.insertAdjacentHTML('beforeend', '<div class="subs-box" id="subs-box"><b>💬 ' + esc(t('subTitle')) + '</b>' +
+        '<div class="options"><select id="sub-track">' + trOpts + '</select>' +
+        '<select id="sub-tl">' + tlOpts + '</select>' +
+        '<select id="sub-fmt"><option value="srt">SRT</option><option value="vtt">VTT</option><option value="txt">' + esc(t('subTxt')) + '</option></select>' +
+        '<button type="button" class="btn btn-plain" id="sub-dl">⬇ ' + esc(t('subDl')) + '</button>' +
+        '<button type="button" class="btn btn-plain" id="sub-play">▶ ' + esc(t('subPlay')) + '</button></div>' +
+        '<p class="meta" id="sub-msg"></p></div>');
+    const drawTr = () => {
+        const tr = tracks[Number($('sub-track').value)];
+        $('sub-tl').disabled = !tr || !tr.translatable;
+        if ($('sub-tl').disabled) $('sub-tl').value = '';
+    };
+    drawTr();
+    $('sub-track').onchange = drawTr;
+    const get = async fmt => {
+        const tr = tracks[Number($('sub-track').value)];
+        const tl = $('sub-tl').value;
+        if (tl && !isPremium()) throw new Error(t('subPremium'));
+        const q = '/subtitles?url=' + encodeURIComponent(tr.url) + '&fmt=' + fmt + (tl ? '&tlang=' + tl : '') +
+            '&name=' + encodeURIComponent((data.filename || 'subtitles').replace(/\.[^.]+$/, ''));
+        const res = await fetch(q, { headers: planHeaders() });
+        if (!res.ok) throw new Error((await res.text()) || t('pFail'));
+        return { blob: await res.blob(), tl, tr };
+    };
+    $('sub-dl').onclick = async () => {
+        const fmt = $('sub-fmt').value;
+        $('sub-msg').textContent = t('subLoading');
+        try {
+            const { blob, tl, tr } = await get(fmt);
+            const base = (data.filename || 'subtitles').replace(/\.[^.]+$/, '');
+            const u = URL.createObjectURL(blob);
+            saveBlob(u, base + '.' + (tl || tr.lang) + '.' + fmt);
+            setTimeout(() => URL.revokeObjectURL(u), 60000);
+            $('sub-msg').textContent = t('subDone');
+        } catch (e) { $('sub-msg').textContent = e.message; }
+    };
+    $('sub-play').onclick = async () => {
+        if (!Player.hasVideo()) { $('sub-msg').textContent = t('subNoVideo'); return; }
+        $('sub-msg').textContent = t('subLoading');
+        try {
+            const { blob, tl, tr } = await get('vtt');
+            const lang = tl || tr.lang;
+            Player.addSubs(URL.createObjectURL(new Blob([blob], { type: 'text/vtt' })), LANG_NAMES[lang] || tr.name || lang, lang);
+            $('sub-msg').textContent = t('subShown');
+        } catch (e) { $('sub-msg').textContent = e.message; }
+    };
 }

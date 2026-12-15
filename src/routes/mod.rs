@@ -16,6 +16,7 @@ mod safe_url;
 mod source;
 pub mod merge;
 mod convert;
+pub mod subtitles;
 pub mod assets;
 mod blocklist;
 pub mod weather;

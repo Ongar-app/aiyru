@@ -494,6 +494,7 @@ function isPhoto(filename) {
 function render(data, mode, fresh = true) {
     if (data && data.status === 'playlist') { renderPlaylist(data, mode); return; }
     renderResult(data, mode, fresh);
+    if (data && data.subtitles && data.status !== 'error') subsPanel(data);
     // Видео из плейлиста: можно скачать весь плейлист (Премиум).
     if (data && data.inPlaylist && data.status !== 'error') {
         result.insertAdjacentHTML('beforeend', '<div class="row lib-actions"><button type="button" class="btn btn-plain" id="bt-open">📃 ' +
