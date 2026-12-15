@@ -70,6 +70,7 @@ async fn main() {
         .route("/merge/start", post(routes::merge::start_handler))
         .route("/merge/status", get(routes::merge::status_handler))
         .route("/merge/file", get(routes::merge::file_handler))
+        .route("/merge/cancel", post(routes::merge::cancel_handler))
         .route("/offer", get(routes::page_handler))
         .route("/rightholders", get(routes::page_handler))
         .route("/weather", get(routes::weather::weather_handler))

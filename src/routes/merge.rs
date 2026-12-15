@@ -8,6 +8,7 @@
 //! POST /merge/start  → { id }
 //! GET  /merge/status?id=… → этап и прогресс
 //! GET  /merge/file?id=…   → готовый файл
+//! POST /merge/cancel?id=… → отмена: ffmpeg останавливается, файлы удаляются
 
 use axum::{
     extract::Query,
@@ -82,6 +83,8 @@ struct Job {
     finished: Option<Instant>,
     dir: Option<TempDir>,
     hls: bool,
+    /// Фоновая работа задания: при отмене она прерывается.
+    task: Option<tokio::task::AbortHandle>,
 }
 
 fn jobs() -> &'static Mutex<HashMap<String, Job>> {
@@ -214,6 +217,7 @@ async fn run_job(id: String, video: Option<String>, audio: Option<String>, dir: 
     set_stage(&id, Stage::Merging, None);
     tracing::info!("merge[{}]: склеиваю {}", id, filename);
     let mut cmd = tokio::process::Command::new(ffmpeg_path());
+    cmd.kill_on_drop(true); // при отмене задания ffmpeg останавливается
     cmd.arg("-hide_banner").arg("-loglevel").arg("error").arg("-y");
     if video.is_some() {
         cmd.arg("-i").arg(&v_path);
@@ -283,6 +287,7 @@ async fn run_hls_job(id: String, url: String, mode: String) {
         .collect();
 
     let mut cmd = tokio::process::Command::new(ffmpeg_path());
+    cmd.kill_on_drop(true); // при отмене задания ffmpeg останавливается
     cmd.arg("-hide_banner").arg("-loglevel").arg("error").arg("-y")
         .arg("-user_agent").arg(&user_agent);
     if !other.is_empty() {
@@ -373,13 +378,17 @@ pub async fn start_handler(Json(req): Json<StartRequest>) -> Response {
                 finished: None,
                 dir: Some(TempDir(dir.clone())),
                 hls: hls.is_some(),
+                task: None,
             },
         );
     }
-    match hls {
+    let handle = match hls {
         Some(u) => tokio::spawn(run_hls_job(id.clone(), u, mode)),
         None => tokio::spawn(run_job(id.clone(), video, audio, dir)),
     };
+    if let Some(j) = jobs().lock().unwrap().get_mut(&id) {
+        j.task = Some(handle.abort_handle());
+    }
     Json(json!({ "id": id })).into_response()
 }
 
@@ -470,4 +479,31 @@ pub async fn file_handler(Query(q): Query<IdQuery>) -> Response {
         Ok(b) => b,
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
+}
+
+// POST /merge/cancel?id=…
+pub async fn cancel_handler(Query(q): Query<IdQuery>) -> Response {
+    let job = jobs().lock().unwrap().remove(&q.id);
+    let Some(mut job) = job else {
+        return Json(json!({ "cancelled": false })).into_response();
+    };
+    tracing::info!("merge[{}]: отменено, удаляю {}", q.id, job.filename);
+    if let Some(task) = job.task.take() {
+        task.abort(); // ffmpeg и скачивание останавливаются вместе с задачей
+    }
+    // В Windows ffmpeg отпускает файлы не сразу: удаляем папку с повторами.
+    if let Some(dir) = job.dir.take() {
+        let path = dir.0.clone();
+        std::mem::forget(dir);
+        tokio::spawn(async move {
+            for _ in 0..20 {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if tokio::fs::remove_dir_all(&path).await.is_ok() || !path.exists() {
+                    return;
+                }
+            }
+            tracing::warn!("не удалось удалить {}; удалится при следующем запуске", path.display());
+        });
+    }
+    Json(json!({ "cancelled": true })).into_response()
 }
