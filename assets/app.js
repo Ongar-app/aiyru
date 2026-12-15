@@ -31,6 +31,8 @@ function applyLang() {
     drawClock();
     drawWeather();
     drawPlan();
+    if (!$('view-library').hidden) drawLibrary();
+    Player.draw();
     $('ios-steps').innerHTML = t('iosSteps').replace('{SHARE}', SHARE_ICON);
     // Перерисовываем результат на новом языке, если не идёт скачивание.
     if (lastRender && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode, false);
@@ -110,15 +112,20 @@ $('side-toggle').addEventListener('click', () => {
 });
 
 // ---------- разделы: главная, оферта, правообладателям ----------
-const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders', premium: '/premium' };
+const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders', premium: '/premium', library: '/library' };
 function viewFromPath() {
     if (location.pathname.startsWith('/offer')) return 'offer';
     if (location.pathname.startsWith('/premium')) return 'premium';
+    if (location.pathname.startsWith('/library')) return 'library';
     if (location.pathname.startsWith('/rightholders')) return 'rights';
     return 'home';
 }
 function showView(v) {
     for (const k of Object.keys(VIEWS)) $('view-' + k).hidden = k !== v;
+    // Плеер один на всю страницу: он переезжает в медиатеку и обратно, не прерывая звук.
+    const slot = v === 'library' ? $('lib-slot') : $('home-slot');
+    if ($('player').parentElement !== slot) slot.appendChild($('player'));
+    if (v === 'library') drawLibrary();
     document.querySelectorAll('.side-nav a').forEach(a => a.classList.toggle('on', a.dataset.nav === v));
     window.scrollTo(0, 0);
 }
@@ -260,6 +267,7 @@ const form = $('form');
 const btn = $('go');
 const result = $('result');
 let lastRender = null;
+let lastLink = '';
 
 function show(cls, html) {
     result.innerHTML = '<div class="msg ' + cls + '">' + html + '</div>';
@@ -376,10 +384,15 @@ async function takeFile(id, filename, st, bar, text) {
                 text.textContent = t('pTake', mb(got), mb(total), pct);
             }
         }
-        const url = URL.createObjectURL(new Blob(parts, { type: kind === 'audio' ? 'audio/mp4' : 'video/mp4' }));
+        const blob = new Blob(parts, { type: kind === 'audio' ? 'audio/mp4' : 'video/mp4' });
+        const url = URL.createObjectURL(blob);
         saveBlob(url, filename);
         text.innerHTML = esc(t('pDone')) + ' ' + button(url, filename, t('saveAgain'));
-        openPlayer(url, filename, kind, true);
+        const item = { name: filename, kind, blob, link: lastLink };
+        Player.open([item], 0, false);
+        if (Lib.keep()) {
+            Lib.addFile(blob, filename, kind, lastLink).then(id => { item.id = id; Player.draw(); }).catch(() => {});
+        }
     } catch (err) {
         text.textContent = err.message || t('pFail');
     }
@@ -394,51 +407,20 @@ function saveBlob(url, filename) {
     a.remove();
 }
 
-// ---------- плеер внизу страницы ----------
-let playerBlob = null;
+// ---------- плеер внизу страницы (сам плеер — в library.js) ----------
 function mediaKind(filename, mode) {
     if (isPhoto(filename)) return 'photo';
     if (mode === 'audio' || /\.(m4a|mp3|opus|ogg|oga|wav|aac|flac)$/i.test(filename)) return 'audio';
     return 'video';
 }
-function closePlayer() {
-    const box = $('player');
-    const m = box.querySelector('video, audio');
-    if (m) { m.pause(); m.removeAttribute('src'); m.load(); }
-    $('player-body').innerHTML = '';
-    $('player-note').textContent = '';
-    box.hidden = true;
-    if (playerBlob) { URL.revokeObjectURL(playerBlob); playerBlob = null; }
-}
-// src — адрес файла; isBlob — файл уже в браузере (после склейки).
-// Ссылку /tunnel плеер начинает качать только по нажатию ▶: на сервере ничего не хранится.
-function openPlayer(src, filename, kind, isBlob) {
-    closePlayer();
-    if (isBlob) playerBlob = src;
-    $('player-title').textContent = filename;
-    const body = $('player-body');
-    let el;
-    if (kind === 'photo') {
-        el = document.createElement('img');
-        el.alt = filename;
-    } else {
-        el = document.createElement(kind === 'audio' ? 'audio' : 'video');
-        el.controls = true;
-        el.preload = isBlob ? 'auto' : 'none';
-        el.setAttribute('playsinline', '');
-        el.addEventListener('error', () => { $('player-note').textContent = t('playerErr'); });
-    }
-    el.src = src;
-    body.appendChild(el);
-    $('player').hidden = false;
+function closePlayer() { Player.close(); }
+// src — адрес файла /tunnel: плеер начнёт его качать только по нажатию ▶.
+function openPlayer(src, filename, kind) {
+    Player.open([{ name: filename, kind, src, link: lastLink }], 0, false);
 }
 function playerNote(filename, note) {
-    closePlayer();
-    $('player-title').textContent = filename;
-    $('player-note').textContent = note;
-    $('player').hidden = false;
+    Player.open([{ name: filename, kind: 'none', note }], 0, false);
 }
-$('player-close').addEventListener('click', closePlayer);
 
 function tunnelSrc(url, filename) {
     return '/tunnel?url=' + encodeURIComponent(url) + '&filename=' + encodeURIComponent(filename);
@@ -519,7 +501,7 @@ function renderResult(data, mode, fresh) {
             show('info', esc(t('progressive')) + '<br>' +
                 tunnelLink(data.progressive.url, data.progressive.filename, t('dlVideoAudio')) +
                 '<p class="meta">' + t('noFfmpeg') + '</p>');
-            if (fresh) openPlayer(tunnelSrc(data.progressive.url, data.progressive.filename), data.progressive.filename, 'video', false);
+            if (fresh) openPlayer(tunnelSrc(data.progressive.url, data.progressive.filename), data.progressive.filename, 'video');
         } else {
             show('info', t('noFfmpeg'));
         }
@@ -528,7 +510,7 @@ function renderResult(data, mode, fresh) {
 
     const ready = esc(t('ready')) + '<br>';
     // Файл идёт напрямую через /tunnel: его можно сразу открыть в плеере.
-    const direct = (name, kind) => { if (!fresh) return; openPlayer(tunnelSrc(urls[0], name), name, kind, false); };
+    const direct = (name, kind) => { if (!fresh) return; openPlayer(tunnelSrc(urls[0], name), name, kind); };
     if (isPhoto(filename)) {
         show('ok', ready + tunnelLink(urls[0], filename, t('dlPhoto')));
         direct(filename, 'photo');
@@ -553,7 +535,7 @@ result.addEventListener('click', (e) => {
     const jb = e.target.closest('button.job');
     if (jb && !jb.disabled) runJob(jb);
     const pb = e.target.closest('button.play');
-    if (pb) openPlayer(pb.dataset.src, pb.dataset.name, pb.dataset.kind, false);
+    if (pb) openPlayer(pb.dataset.src, pb.dataset.name, pb.dataset.kind);
 });
 
 // Крестик в поле ссылки: виден, когда там что-то есть, и очищает поле.
@@ -591,7 +573,11 @@ form.addEventListener('submit', async (e) => {
         });
         let data = null;
         try { data = await res.json(); } catch (_) {}
+        lastLink = url;
         render(data, mode);
+        if (data && data.status && data.status !== 'error') {
+            Lib.addHistory({ link: url, name: data.filename || (data.output && data.output.filename) || '' });
+        }
     } catch (err) {
         show('error', esc(t(navigator.onLine === false ? 'offline' : 'serverDown')));
     } finally {
@@ -635,7 +621,10 @@ $('ios-close').addEventListener('click', () => { $('ios-modal').hidden = true; }
 $('ios-modal').addEventListener('click', e => { if (e.target.id === 'ios-modal') $('ios-modal').hidden = true; });
 
 // ---------- старт ----------
-applyLang();
-showView(viewFromPath());
-loadWeather();
-refreshPlan();
+// После всех скриптов страницы: плеер и медиатека описаны в library.js.
+document.addEventListener('DOMContentLoaded', () => {
+    applyLang();
+    showView(viewFromPath());
+    loadWeather();
+    refreshPlan();
+});

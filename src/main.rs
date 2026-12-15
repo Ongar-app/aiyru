@@ -88,6 +88,7 @@ async fn main() {
         .route("/offer", get(routes::page_handler))
         .route("/rightholders", get(routes::page_handler))
         .route("/premium", get(routes::page_handler))
+        .route("/library", get(routes::page_handler))
         .route("/plan", get(routes::plan_handler))
         .route("/weather", get(routes::weather::weather_handler))
         .route("/assets/:name", get(routes::assets::asset_handler))

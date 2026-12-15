@@ -7,6 +7,7 @@ const WORKING_SERVICES: &[&str] = &["bilibili", "bluesky", "dailymotion", "faceb
 const PAGE: &str = include_str!("../assets/page.html");
 const I18N_JS: &str = include_str!("../assets/i18n.js");
 const APP_JS: &str = include_str!("../assets/app.js");
+const LIBRARY_JS: &str = include_str!("../assets/library.js");
 
 fn escape_html(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -57,6 +58,7 @@ pub fn get_html_interface(version: &str, api_url: &str, services: &[String], ffm
         .replace("{{CONTACT_EMAIL}}", &js_string(contact_email.trim()))
         .replace("{{I18N_JS}}", I18N_JS)
         .replace("{{APP_JS}}", APP_JS)
+        .replace("{{LIBRARY_JS}}", LIBRARY_JS)
 }
 
 #[cfg(test)]
