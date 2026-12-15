@@ -21,6 +21,14 @@ const $ = id => document.getElementById(id);
 // Скрипт Telegram подключается только когда страницу открыл сам Telegram (он передаёт
 // tgWebAppData в адресе). Дальше: цвета шапки, безопасные зоны, кнопка «Назад», язык.
 let TG = null;
+function bgColor() { return getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#FFF8F2'; }
+function paintTelegram() {
+    if (!TG || !TG.isVersionAtLeast) return;
+    try {
+        if (TG.isVersionAtLeast('6.1')) { TG.setHeaderColor(bgColor()); TG.setBackgroundColor(bgColor()); }
+        if (TG.isVersionAtLeast('7.10')) TG.setBottomBarColor(bgColor());
+    } catch (_) { /* старый Telegram */ }
+}
 function initTelegram() {
     const tg = window.Telegram && window.Telegram.WebApp;
     if (!tg || !tg.initData && !/tgWebApp/.test(location.hash)) return;
@@ -30,10 +38,10 @@ function initTelegram() {
     tg.expand();
     const ver = v => tg.isVersionAtLeast && tg.isVersionAtLeast(v);
     try {
-        if (ver('6.1')) { tg.setHeaderColor('#07070F'); tg.setBackgroundColor('#07070F'); }
-        if (ver('7.10')) tg.setBottomBarColor('#07070F');
+        paintTelegram();
         if (ver('7.7')) tg.disableVerticalSwipes();
     } catch (_) { /* старые версии Telegram не умеют, это не страшно */ }
+    tg.onEvent && tg.onEvent('themeChanged', paintTelegram);
     tg.BackButton.onClick(() => {
         if (fsActive()) exitFs(); else history.back();
     });
@@ -59,7 +67,8 @@ function applyLang() {
     document.querySelectorAll('.langs button').forEach(b => b.classList.toggle('on', b.dataset.lang === LANG));
     document.querySelectorAll('ul.services .tag').forEach(el => { el.textContent = t(el.parentElement.classList.contains('ok') ? 'works' : 'soon'); });
     document.title = 'Aiyru ' + t('titleRest');
-    $('eyebrow').textContent = t('eyebrow', $('eyebrow').dataset.count);
+    $('lead').textContent = t('lead2', Math.max(0, $('lead').dataset.count - 4));
+    syncUrl();
     $('pl-fs').title = t(fsActive() ? 'exitFullscreen' : 'fullscreen');
     updateSideTitle();
     updateOffer();
@@ -149,19 +158,38 @@ $('tab-more').addEventListener('click', () => setSide(document.body.classList.co
 $('scrim').addEventListener('click', () => setSide(false));
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.body.classList.contains('side-closed')) setSide(false); });
 
-// ---------- бегущая лента сервисов ----------
+// ---------- сервисы ----------
 const SERVICE_COLORS = { youtube: '#FF0033', tiktok: '#25F4EE', instagram: '#E1306C', vk: '#0077FF', twitter: '#9CA3AF', facebook: '#1877F2',
     reddit: '#FF4500', soundcloud: '#FF5500', twitch: '#9146FF', vimeo: '#1AB7EA', rutube: '#00A1E7', pinterest: '#E60023', ok: '#EE8208',
     bilibili: '#00A1D6', dailymotion: '#0D6EFD', snapchat: '#FFFC00', bluesky: '#1185FE', tumblr: '#6A8CB4', loom: '#625DF5',
     streamable: '#0F90FA', newgrounds: '#FDA238' };
-(function buildMarquee() {
+// «Работает с»: первые шесть сервисов и «+N», которое открывает полный список.
+(function buildServices() {
     const items = [...document.querySelectorAll('ul.services li.ok')];
     items.forEach(li => { const c = SERVICE_COLORS[li.dataset.id]; if (c) li.style.setProperty('--c', c); });
-    if (!items.length) return;
-    const chips = items.map(li => '<span class="chip"><i style="--c:' + (SERVICE_COLORS[li.dataset.id] || '#22D3EE') + '"></i>' + esc(li.firstChild.textContent.trim()) + '</span>').join('');
-    // Лента повторена дважды, чтобы прокрутка на половину ширины шла без шва.
-    $('marquee').innerHTML = '<div class="track">' + chips + chips + '</div>';
+    const top = ['youtube', 'tiktok', 'instagram', 'vk', 'facebook', 'twitter'];
+    const shown = top.map(id => items.find(li => li.dataset.id === id)).filter(Boolean);
+    const chips = shown.map(li => '<span class="chip"><i style="--c:' + (SERVICE_COLORS[li.dataset.id] || '#888') + '"></i>' + esc(li.firstChild.textContent.trim()) + '</span>').join('');
+    const rest = items.length - shown.length;
+    $('svc-row').innerHTML = chips + (rest > 0 ? '<button type="button" class="chip" id="svc-more">+' + rest + '</button>' : '');
+    if (rest > 0) $('svc-more').addEventListener('click', () => setSide(true));
 })();
+
+// ---------- цвет оформления ----------
+function setTheme(name) {
+    document.documentElement.dataset.theme = name;
+    localStorage.setItem('aiyru.theme', name);
+    drawTheme();
+}
+function drawTheme() {
+    const cur = document.documentElement.dataset.theme;
+    document.querySelectorAll('[data-set-theme]').forEach(b => b.classList.toggle('on', b.dataset.setTheme === cur));
+    $('theme-color').content = bgColor();
+    paintTelegram();
+}
+document.querySelectorAll('[data-set-theme]').forEach(b => b.addEventListener('click', () => setTheme(b.dataset.setTheme)));
+$('hdr-theme').addEventListener('click', () => setSide(true));
+drawTheme();
 
 // ---------- разделы: главная, оферта, правообладателям ----------
 const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders', premium: '/premium', library: '/library' };
@@ -326,13 +354,9 @@ function drawEditBox() {
 function offerAccepted() { return localStorage.getItem('aiyru.offer') === OFFER_VERSION; }
 let pendingSubmit = false;
 function updateOffer() {
-    const ok = offerAccepted();
-    $('offer-btn').classList.toggle('ok', ok);
-    $('offer-ic').textContent = ok ? '✓' : '📜';
-    $('offer-text').textContent = t(ok ? 'offerBtnOk' : 'offerBtn');
-    $('go').classList.toggle('locked', !ok);
-    $('go-lock').hidden = ok;
-    $('offer-note').hidden = ok;
+    // Отдельной кнопки нет: строка «Нажимая кнопку, вы принимаете условия» под кнопкой.
+    // При первом нажатии всё равно откроется текст оферты с галочкой.
+    $('offer-note').hidden = offerAccepted();
 }
 function openOffer(thenSubmit) {
     pendingSubmit = thenSubmit;
@@ -663,8 +687,74 @@ result.addEventListener('click', (e) => {
 // Крестик в поле ссылки: виден, когда там что-то есть, и очищает поле.
 const urlInput = $('url');
 const urlClear = $('url-clear');
-const syncClear = () => urlClear.classList.toggle('on', urlInput.value !== '');
-urlInput.addEventListener('input', syncClear);
+// Сайт по адресу ссылки: чтобы сразу показать «Ссылка на YouTube».
+const HOSTS = [[/(^|\.)(youtube\.com|youtu\.be)$/, 'youtube'], [/(^|\.)tiktok\.com$/, 'tiktok'], [/(^|\.)instagram\.com$/, 'instagram'],
+    [/(^|\.)(vk\.com|vk\.ru|vkvideo\.ru)$/, 'vk'], [/(^|\.)(facebook\.com|fb\.watch)$/, 'facebook'], [/(^|\.)(twitter\.com|x\.com)$/, 'twitter'],
+    [/(^|\.)(reddit\.com|redd\.it)$/, 'reddit'], [/(^|\.)soundcloud\.com$/, 'soundcloud'], [/(^|\.)twitch\.tv$/, 'twitch'], [/(^|\.)vimeo\.com$/, 'vimeo'],
+    [/(^|\.)rutube\.ru$/, 'rutube'], [/(^|\.)(pinterest\.[a-z.]+|pin\.it)$/, 'pinterest'], [/(^|\.)ok\.ru$/, 'ok'], [/(^|\.)(bilibili\.com|b23\.tv)$/, 'bilibili'],
+    [/(^|\.)(dailymotion\.com|dai\.ly)$/, 'dailymotion'], [/(^|\.)snapchat\.com$/, 'snapchat'], [/(^|\.)bsky\.app$/, 'bluesky'], [/(^|\.)tumblr\.com$/, 'tumblr'],
+    [/(^|\.)loom\.com$/, 'loom'], [/(^|\.)streamable\.com$/, 'streamable'], [/(^|\.)newgrounds\.com$/, 'newgrounds']];
+function serviceOf(link) {
+    let host;
+    try { host = new URL(link).hostname.toLowerCase(); } catch (_) { return null; }
+    const hit = HOSTS.find(([re]) => re.test(host));
+    if (!hit) return '';
+    const li = document.querySelector('ul.services li[data-id="' + hit[1] + '"]');
+    return li ? li.firstChild.textContent.trim() : '';
+}
+// Первая ссылка из текста: приложения при «Поделиться» часто присылают «Название https://…».
+function linkFrom(text) {
+    const m = String(text || '').match(/https?:\/\/[^\s<>"']+/);
+    return m ? m[0] : '';
+}
+function drawGo() {
+    const mode = form.querySelector('input[name=mode]:checked').value;
+    $('go-text').textContent = urlInput.value.trim() ? t(mode === 'audio' ? 'goAudio' : mode === 'mute' ? 'goMute' : 'goVideo') : t('download');
+}
+// Пока ссылки нет, видно только поле и кнопку; настройки появляются после вставки.
+function syncUrl() {
+    const v = urlInput.value.trim();
+    urlClear.classList.toggle('on', v !== '');
+    $('paste').hidden = v !== '' || !(navigator.clipboard && navigator.clipboard.readText);
+    $('opts').hidden = v === '';
+    $('try').hidden = v !== '';
+    $('go').classList.toggle('off', v === '');
+    const svc = v ? serviceOf(v) : null;
+    $('found').className = 'found' + (svc === '' ? ' warn' : '');
+    $('found').textContent = svc ? '✓ ' + t('foundSvc', svc) : svc === '' ? t('foundOther') : '';
+    if (!btn.disabled) drawGo();
+}
+const syncClear = syncUrl;
+urlInput.addEventListener('input', syncUrl);
+form.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', () => { if (!btn.disabled) drawGo(); }));
+$('paste').addEventListener('click', async () => {
+    try {
+        const text = await navigator.clipboard.readText();
+        const link = linkFrom(text) || text.trim();
+        if (!link) { show('info', esc(t('pasteEmpty'))); return; }
+        urlInput.value = link;
+        syncUrl();
+    } catch (_) {
+        // Браузер не дал прочитать буфер: пусть человек вставит сам.
+        urlInput.focus();
+        show('info', esc(t('pasteManual')));
+    }
+});
+// Пример для пробы: «Большой кролик» студии Blender, распространяется свободно (CC BY).
+$('try-btn').addEventListener('click', () => {
+    urlInput.value = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
+    syncUrl();
+    $('go').focus();
+});
+// «Поделиться → Aiyru» на Android: ссылка приходит в адресе (?url= или внутри ?text=).
+(function sharedLink() {
+    const q = new URLSearchParams(location.search);
+    const link = q.get('url') || linkFrom(q.get('text')) || linkFrom(q.get('title'));
+    if (!link) return;
+    urlInput.value = link;
+    q.delete('url'); q.delete('text'); q.delete('title');
+    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+})();
 urlClear.addEventListener('click', () => {
     urlInput.value = '';
     syncClear();
@@ -704,7 +794,7 @@ form.addEventListener('submit', async (e) => {
         show('error', esc(t(navigator.onLine === false ? 'offline' : 'serverDown')));
     } finally {
         btn.disabled = false;
-        $('go-text').textContent = t('download');
+        drawGo();
         if (PLAN && !PLAN.premium) refreshPlan();
     }
 });
