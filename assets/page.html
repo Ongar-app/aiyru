@@ -169,6 +169,10 @@
         .lib-pl summary { cursor: pointer; }
         .lib-keep { display: flex; gap: 8px; align-items: center; cursor: pointer; margin: 6px 0; }
         @media (max-width: 600px) { ul.lib-list li .meta { display: none; } }
+        .btn[hidden] { display: none; }
+        .bt-list { max-height: 420px; overflow-y: auto; }
+        .bt-list label { display: flex; gap: 8px; align-items: center; flex: 1 1 auto; min-width: 0; cursor: pointer; }
+        .bt-st { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .progress { margin-top: 12px; }
         .bar-p { height: 10px; background: #EDE3D3; border-radius: 5px; overflow: hidden; }
         .bar-p > div { height: 100%; width: 0; background: var(--gold-mid); transition: width .5s; }
