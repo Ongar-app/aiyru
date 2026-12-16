@@ -65,7 +65,7 @@ pub async fn root_handler(
             "git": {
                 "commit": env!("AIYRU_COMMIT"),
                 "branch": "main",
-                "remote": "https://github.com/your-repo/aiyru"
+                "remote": "https://github.com/Ongar-app/aiyru"
             }
         });
         (StatusCode::OK, Json(response)).into_response()

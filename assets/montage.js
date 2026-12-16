@@ -7,6 +7,7 @@ ru: {
     title: '🎬 Монтаж',
     lead: 'Соберите один ролик из кусков разных видео: добавьте ссылки, обрежьте каждую и расставьте по порядку.',
     premiumOnly: 'Монтаж доступен в Премиуме.',
+    noVideo: 'По этой ссылке нет видео (фото или только звук).',
     addPh: 'Ссылка на видео (можно несколько)',
     add: '＋ Добавить',
     empty: 'Пока пусто. Вставьте ссылку на видео из YouTube, TikTok, Instagram или другого сервиса.',
@@ -66,6 +67,7 @@ kk: {
     title: '🎬 Монтаж',
     lead: 'Әртүрлі бейнелердің үзінділерінен бір ролик құрастырыңыз: сілтемелерді қосып, әрқайсысын қиып, ретін қойыңыз.',
     premiumOnly: 'Монтаж Премиумда қолжетімді.',
+    noVideo: 'Бұл сілтемеде бейне жоқ (фото немесе тек дыбыс).',
     addPh: 'Бейне сілтемесі (бірнешеу болады)',
     add: '＋ Қосу',
     empty: 'Әзірге бос. YouTube, TikTok, Instagram немесе басқа сервистегі бейне сілтемесін қойыңыз.',
@@ -125,6 +127,7 @@ en: {
     title: '🎬 Montage',
     lead: 'Make one video from pieces of different videos: add links, trim each one and put them in order.',
     premiumOnly: 'Montage is part of Premium.',
+    noVideo: 'There is no video at this link (a photo or audio only).',
     addPh: 'Video link (several are fine)',
     add: '＋ Add',
     empty: 'Nothing here yet. Paste a link to a video from YouTube, TikTok, Instagram or another service.',
@@ -233,7 +236,8 @@ const Montage = (() => {
                 method: 'POST', headers: planHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ link: c.link }),
             });
             const d = await res.json();
-            if (d.status !== 'ok') throw new Error(d.error || mt('failed'));
+            // Причина на языке страницы: сервер пишет её по-русски, но присылает и код.
+            if (d.status !== 'ok') throw new Error((d.code === 'error.montage.no_video' ? mt('noVideo') : d.code && t('err')[d.code]) || d.error || mt('failed'));
             info[c.id] = { preview: d.preview, silent: d.previewSilent, frames: d.frames };
             if (d.title && !c.title) c.title = d.title;
             if (d.duration) c.duration = d.duration;
@@ -872,6 +876,8 @@ const Montage = (() => {
     // ---------- сборка ----------
     async function render() {
         if (busy || !S.clips.length) return;
+        // Как и обычное скачивание: сначала условия оферты.
+        if (!offerAccepted()) { openOffer(false); return; }
         if (total() > MAX_TOTAL) { show2(mt('tooLong')); return; }
         busy = true;
         const page = $('montage-page');

@@ -26,6 +26,11 @@ pub const PREMIUM_FEATURES: &[&str] = &[
     "trim",      // вырезать фрагмент
     "convert",   // mp3 320, сжатие под WhatsApp/Telegram
     "translate", // авто-перевод субтитров
+    "effects",   // GIF, стикеры, 9:16, субтитры в кадре
+    "dub",       // озвучка перевода голосом
+    "transcript", // текст из любого видео
+    "summary",   // краткий пересказ (ИИ)
+    "montage",   // редактор «Монтаж»
 ];
 
 #[derive(Debug, Clone, PartialEq)]

@@ -275,6 +275,8 @@ function drawPlan() {
     drawPremiumPage();
     drawEditBox();
     drawFx();
+    // Монтаж рисуется раньше, чем приходит тариф: перерисовать, иначе висит «только в Премиуме».
+    if (typeof Montage !== 'undefined' && !$('view-montage').hidden) Montage.draw();
 }
 function drawPremiumPage() {
     const box = $('premium-page');
