@@ -120,7 +120,7 @@ pub async fn fetch_cues(mut url: reqwest::Url, tlang: Option<&str>) -> Result<Ve
         }
     }
 
-    let http = match reqwest::Client::builder()
+    let http = match crate::processing::services::common::via_youtube_proxy(reqwest::Client::builder())
         .user_agent(crate::processing::services::youtube::DOWNLOAD_USER_AGENT)
         .timeout(Duration::from_secs(20))
         .build()

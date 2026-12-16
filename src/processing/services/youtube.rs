@@ -189,7 +189,7 @@ async fn probe_direct(response: &PlayerResponse) -> bool {
     };
     let len: u64 = f.content_length.as_deref().and_then(|l| l.parse().ok()).unwrap_or(0);
     let offset = len * 3 / 4;
-    let Ok(http) = Client::builder()
+    let Ok(http) = super::common::via_youtube_proxy(Client::builder())
         .user_agent(DOWNLOAD_USER_AGENT)
         .timeout(std::time::Duration::from_secs(15))
         .build()
@@ -227,7 +227,7 @@ async fn fetch_player(video_id: &str) -> Result<Fetched, &'static str> {
             if attempt == 1 && visitor_data.is_none() {
                 break;
             }
-            let http = Client::builder()
+            let http = super::common::via_youtube_proxy(Client::builder())
                 .user_agent(c.user_agent)
                 .timeout(std::time::Duration::from_secs(20))
                 .build()

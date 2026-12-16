@@ -104,6 +104,10 @@ async fn main() {
 
     let addr = format!("{}:{}", config.listen_address, config.api_port);
     tracing::info!("Запуск Aiyru API на {} (сборка {})", addr, env!("AIYRU_COMMIT"));
+    match processing::services::common::youtube_proxy() {
+        Some(p) => tracing::info!("YouTube идёт через прокси {}", p),
+        None => tracing::info!("YouTube идёт напрямую (YOUTUBE_PROXY не задан)"),
+    }
 
     let listener = match tokio::net::TcpListener::bind(&addr).await {
         Ok(l) => l,

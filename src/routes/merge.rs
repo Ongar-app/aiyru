@@ -300,6 +300,14 @@ async fn run_hls_job(id: String, url: String, mode: String) {
     if !other.is_empty() {
         cmd.arg("-headers").arg(&other);
     }
+    // Плейлист YouTube и его части качаем через тот же прокси, что и сведения о видео:
+    // ссылки привязаны к адресу, с которого их получили.
+    let yt = reqwest::Url::parse(&url).ok()
+        .and_then(|u| u.host_str().map(crate::processing::services::common::is_youtube_host))
+        .unwrap_or(false);
+    if let (true, Some(proxy)) = (yt, crate::processing::services::common::youtube_proxy()) {
+        cmd.arg("-http_proxy").arg(&proxy);
+    }
     cmd.arg("-i").arg(&url);
     match mode.as_str() {
         "audio" => { cmd.arg("-vn"); }

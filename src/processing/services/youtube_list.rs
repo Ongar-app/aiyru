@@ -155,7 +155,7 @@ fn max_items() -> usize {
 
 /// Список видео: {"title": …, "items": [{"id","title","seconds"}], "truncated": bool}.
 pub async fn fetch(list: ListRef) -> Result<Value, &'static str> {
-    let http = Client::builder()
+    let http = super::common::via_youtube_proxy(Client::builder())
         .user_agent(WEB_UA)
         .timeout(Duration::from_secs(20))
         .build()
