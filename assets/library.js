@@ -504,6 +504,14 @@ async function fetchVideo(link, mode, quality, signal, onText) {
         plan.filename = editedName(plan.filename, edit);
         if (edit.format && edit.format !== 'compress') plan.kind = 'audio';
     }
+    // «Сделать из видео» (9:16, GIF, стикер) тоже ко всем видео; субтитры у каждого свои, их не трогаем.
+    const fx = FFMPEG && plan.kind === 'video' ? currentFx() : null;
+    if (fx && fx.kind) {
+        if (!plan.job) plan.job = { video: plan.direct, whole: mode !== 'mute' };
+        plan.job.effect = { kind: fx.kind };
+        plan.filename = fxName(plan.filename, { kind: fx.kind });
+        if (/\.(gif|webp)$/.test(plan.filename)) plan.kind = 'photo';
+    }
     let blob;
     if (plan.job) blob = await jobBlob(plan.job, signal, onText);
     else {
@@ -559,10 +567,11 @@ function renderPlaylist(data, mode) {
             st.textContent = '⏳';
             li.scrollIntoView({ block: 'nearest' });
             try {
-                const f = await fetchVideo('https://www.youtube.com/watch?v=' + it.id, mode, quality, signal, s => { st.textContent = '⏳ ' + s; });
+                const link = it.link || 'https://www.youtube.com/watch?v=' + it.id;
+                const f = await fetchVideo(link, mode, quality, signal, s => { st.textContent = '⏳ ' + s; });
                 if ($('bt-save').checked) { const u = URL.createObjectURL(f.blob); saveBlob(u, f.filename); setTimeout(() => URL.revokeObjectURL(u), 60000); }
                 if (Lib.keep()) {
-                    const id = await Lib.addFile(f.blob, f.filename, f.kind, 'https://youtu.be/' + it.id);
+                    const id = await Lib.addFile(f.blob, f.filename, f.kind, it.link || 'https://youtu.be/' + it.id);
                     if (list) await Lib.addToList(list.id, id);
                 }
                 st.textContent = '✓';
