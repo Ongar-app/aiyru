@@ -47,7 +47,11 @@ pub async fn open(raw: &str) -> Result<Source, StatusCode> {
             tracing::warn!("source: отклонена ссылка ({})", reason);
             StatusCode::FORBIDDEN
         })?;
-        let client = reqwest::Client::builder()
+        let mut builder = reqwest::Client::builder();
+        if common::is_youtube_host(&host) {
+            builder = common::via_youtube_proxy(builder);
+        }
+        let client = builder
             .user_agent(DOWNLOAD_USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .resolve(&host, addr)

@@ -27,6 +27,39 @@ pub fn client_no_redirect(user_agent: &str) -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
+// ---------- Прокси для YouTube ----------
+//
+// YouTube не пускает адреса дата-центров (облачные серверы): отвечает «докажите, что вы не робот».
+// Если задана переменная YOUTUBE_PROXY (например, http://127.0.0.1:8086 — Cloudflare WARP
+// через wireproxy), все запросы к YouTube и его файлам идут через неё. Ссылки на файлы
+// YouTube привязаны к адресу, с которого их получили, поэтому через прокси идёт всё:
+// и запрос сведений о видео, и само скачивание.
+
+/// Адрес прокси для YouTube из YOUTUBE_PROXY, если задан.
+pub fn youtube_proxy() -> Option<String> {
+    std::env::var("YOUTUBE_PROXY").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// Адрес YouTube или его серверов с файлами.
+pub fn is_youtube_host(host: &str) -> bool {
+    let h = host.trim_end_matches('.').to_ascii_lowercase();
+    ["youtube.com", "youtu.be", "youtube-nocookie.com", "googlevideo.com", "ytimg.com"]
+        .iter()
+        .any(|d| h == *d || h.ends_with(&format!(".{d}")))
+}
+
+/// Пускает клиент через прокси YouTube, если он задан.
+pub fn via_youtube_proxy(builder: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    match youtube_proxy().map(|p| reqwest::Proxy::all(p.as_str())) {
+        Some(Ok(proxy)) => builder.proxy(proxy),
+        Some(Err(e)) => {
+            tracing::warn!("YOUTUBE_PROXY задан неверно ({}), иду напрямую", e);
+            builder
+        }
+        None => builder,
+    }
+}
+
 /// Собирает cookie из ответа в строку для заголовка "Cookie: a=1; b=2".
 pub fn cookies_from(resp: &reqwest::Response) -> Vec<(String, String)> {
     resp.headers()
@@ -242,4 +275,19 @@ pub fn html_unescape(s: &str) -> String {
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&amp;", "&")
+}
+
+#[cfg(test)]
+mod youtube_host_tests {
+    use super::is_youtube_host;
+
+    #[test]
+    fn knows_youtube_hosts() {
+        assert!(is_youtube_host("www.youtube.com"));
+        assert!(is_youtube_host("rr3---sn-abc.googlevideo.com"));
+        assert!(is_youtube_host("youtu.be"));
+        assert!(is_youtube_host("i.ytimg.com"));
+        assert!(!is_youtube_host("notyoutube.com"));
+        assert!(!is_youtube_host("vk.com"));
+    }
 }

@@ -96,6 +96,8 @@ PREMIUM_SECRET=$SECRET
 FREE_DAILY_LIMIT=30
 ANTHROPIC_API_KEY=
 ANTHROPIC_MODEL=
+# Прокси только для YouTube (облачные адреса YouTube не пускает). Ставит bash ~/aiyru/deploy/warp.sh
+# YOUTUBE_PROXY=http://127.0.0.1:8086
 ENV
   chmod 600 "$APP_DIR/.env"
 else
@@ -160,6 +162,9 @@ if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/"; then
   echo
   echo "Готово. Aiyru работает: https://$DOMAIN"
   echo "Если сайт не открывается, проверьте, что в Oracle открыты порты 80 и 443 (Security List)."
+  if ! grep -q '^YOUTUBE_PROXY=' "$APP_DIR/.env"; then
+    echo "Если YouTube пишет «запрос от робота», включите WARP: bash ~/aiyru/deploy/warp.sh"
+  fi
 else
   echo
   echo "Aiyru не отвечает. Посмотрите журнал: sudo journalctl -u aiyru -n 50" >&2
