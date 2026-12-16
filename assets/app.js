@@ -324,18 +324,53 @@ function fmtClock(s) {
     const m = Math.floor(s / 60), h = Math.floor(m / 60);
     return (h ? h + ':' + String(m % 60).padStart(2, '0') : m) + ':' + String(s % 60).padStart(2, '0');
 }
+// Монтаж: дополнительные фрагменты «с … по …» под первым. Все склеиваются по порядку.
+const MAX_SEGMENTS = 20;
+function segRows() { return [...$('edit-segs').querySelectorAll('.edit-seg')]; }
+function renumberSegs() {
+    const rows = segRows();
+    rows.forEach((r, i) => { r.querySelector('.seg-n').textContent = (i + 2) + '.'; });
+    $('seg-n1').hidden = !rows.length;
+    $('seg-hint').hidden = !rows.length;
+    $('seg-add').hidden = rows.length + 1 >= MAX_SEGMENTS;
+}
+function addSegment() {
+    if (segRows().length + 1 >= MAX_SEGMENTS) return;
+    const row = document.createElement('div');
+    row.className = 'edit-seg';
+    row.innerHTML = '<span class="seg-n"></span>' +
+        '<label><span data-i18n="editFrom">' + esc(t('editFrom')) + '</span> <input class="edit-time seg-start" placeholder="0:00" autocomplete="off"></label>' +
+        '<label><span data-i18n="editTo">' + esc(t('editTo')) + '</span> <input class="edit-time seg-end" placeholder="' + esc(t('editToPh')) + '" data-i18n-ph="editToPh" autocomplete="off"></label>' +
+        '<button type="button" class="seg-del" data-i18n-title="segDel" title="' + esc(t('segDel')) + '" aria-label="' + esc(t('segDel')) + '">×</button>';
+    $('edit-segs').appendChild(row);
+    renumberSegs();
+    row.querySelector('.seg-start').focus();
+}
+$('seg-add').addEventListener('click', addSegment);
+$('edit-segs').addEventListener('click', e => {
+    const del = e.target.closest('.seg-del');
+    if (!del) return;
+    del.closest('.edit-seg').remove();
+    renumberSegs();
+    editChanged();
+});
 // Что выбрано в «Обрезка и формат». null — ничего (или нет Премиума, или ошибка во времени).
 function currentEdit(formatOnly) {
-    const start = formatOnly ? null : parseClock($('edit-start').value);
-    const end = formatOnly ? null : parseClock($('edit-end').value);
     const format = $('edit-format').value;
+    const ranges = formatOnly ? [] : [[$('edit-start'), $('edit-end')]]
+        .concat(segRows().map(r => [r.querySelector('.seg-start'), r.querySelector('.seg-end')]))
+        .map(([a, b]) => ({ start: parseClock(a.value), end: parseClock(b.value) }))
+        .filter(r => r.start !== null || r.end !== null);
     let note = '';
-    if (Number.isNaN(start) || Number.isNaN(end)) note = t('editBadTime');
-    else if (start !== null && end !== null && end <= start) note = t('editOrder');
-    else if ((start || end || format) && PLAN && !PLAN.premium) note = t('editPremium');
+    if (ranges.some(r => Number.isNaN(r.start) || Number.isNaN(r.end))) note = t('editBadTime');
+    else if (ranges.some(r => r.start !== null && r.end !== null && r.end <= r.start)) note = t('editOrder');
+    else if ((ranges.some(r => r.start || r.end) || format) && PLAN && !PLAN.premium) note = t('editPremium');
     if (!formatOnly) $('edit-note').textContent = note;
-    if (note || !(start || end || format)) return null;
-    return { start: start || null, end: end || null, format: format || null };
+    const cut = ranges.filter(r => r.start || r.end).map(r => ({ start: r.start || null, end: r.end || null }));
+    if (note || !(cut.length || format)) return null;
+    // Несколько фрагментов — монтаж, один — обычная обрезка.
+    if (cut.length > 1) return { start: null, end: null, segments: cut, format: format || null };
+    return { start: cut[0] ? cut[0].start : null, end: cut[0] ? cut[0].end : null, format: format || null };
 }
 function editedName(name, edit) {
     const ext = edit.format && edit.format.startsWith('mp3') ? 'mp3' : edit.format === 'm4a' ? 'm4a' : null;
@@ -345,11 +380,13 @@ function drawEditBox() {
     $('edit-crown').hidden = isPremium();
     $('edit-box').classList.toggle('on', !!currentEdit());
 }
-['edit-start', 'edit-end', 'edit-format'].forEach(id => $(id).addEventListener('change', () => {
+function editChanged() {
     drawEditBox();
     // Кнопки результата перестраиваются под новую обработку, если ничего не качается.
     if (lastRender && !batch && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode, false);
-}));
+}
+// Поля фрагментов добавляются на ходу, поэтому слушаем всю панель.
+$('edit-box').addEventListener('change', e => { if (e.target.matches('input, select')) editChanged(); });
 
 // ---------- «Сделать из видео»: GIF, стикеры, 9:16, вшитые субтитры (Премиум) ----------
 // Субтитры, которые надо вшить в картинку: { url, tlang, idx } или null.

@@ -88,8 +88,9 @@ struct Job {
     edit: Option<convert::Edit>,
     /// GIF, стикер, 9:16 или вшитые субтитры: делается после обрезки.
     effect: Option<effects::Effect>,
-    /// С какой миллисекунды исходника начинался вырезанный фрагмент.
-    offset_ms: u64,
+    /// Какие куски исходника остались после обрезки или монтажа, мс: (начало, конец).
+    /// Пусто — видео целиком. По ним субтитры сдвигаются к речи.
+    ranges: Vec<(u64, Option<u64>)>,
     /// Сколько миллисекунд уже обработано при конвертации.
     converted: Arc<AtomicU64>,
     mime: &'static str,
@@ -382,19 +383,19 @@ async fn apply_edit(id: &str) {
 
 /// Делает GIF, стикер, вертикальное видео или вшивает субтитры, если это попросили.
 async fn apply_effect(id: &str) {
-    let (input, effect, offset_ms, progress, filename) = {
+    let (input, effect, ranges, progress, filename) = {
         let map = jobs().lock().unwrap();
         let Some(j) = map.get(id) else { return };
         if j.stage != Stage::Converting {
             return;
         }
         let Some(effect) = j.effect.clone() else { return };
-        (j.out_path.clone(), effect, j.offset_ms, j.converted.clone(), j.filename.clone())
+        (j.out_path.clone(), effect, j.ranges.clone(), j.converted.clone(), j.filename.clone())
     };
     let out = effect.output();
     let output = input.with_file_name(format!("effect.{}", out.ext));
     tracing::info!("merge[{}]: делаю {:?} из {}", id, effect, filename);
-    let res = effects::run(&input, &output, &effect, offset_ms, progress).await;
+    let res = effects::run(&input, &output, &effect, &ranges, progress).await;
     if let Some(j) = jobs().lock().unwrap().get_mut(id) {
         j.effect = None;
         if res.is_ok() {
@@ -455,7 +456,15 @@ pub async fn start_handler(headers: HeaderMap, Json(req): Json<StartRequest>) ->
     if effect.is_some() && !crate::plan::from_headers(&headers).premium {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "GIF, стикеры и вертикальное видео доступны в Премиуме." }))).into_response();
     }
-    let offset_ms = edit.as_ref().and_then(|e| e.start).map_or(0, |s| (s * 1000.0) as u64);
+    let ms = |s: Option<f64>| s.map(|s| (s * 1000.0) as u64);
+    let ranges: Vec<(u64, Option<u64>)> = match &edit {
+        Some(e) => match &e.segments {
+            Some(segs) => segs.iter().map(|g| (ms(g.start).unwrap_or(0), ms(g.end))).collect(),
+            None if e.start.is_some() || e.end.is_some() => vec![(ms(e.start).unwrap_or(0), ms(e.end))],
+            None => Vec::new(),
+        },
+        None => Vec::new(),
+    };
     let video = req.video.filter(|s| !s.is_empty());
     let audio = req.audio.filter(|s| !s.is_empty());
     let hls = req.hls.filter(|s| !s.is_empty());
@@ -504,7 +513,7 @@ pub async fn start_handler(headers: HeaderMap, Json(req): Json<StartRequest>) ->
                 hls: hls.is_some(),
                 edit,
                 effect,
-                offset_ms,
+                ranges,
                 converted: Arc::new(AtomicU64::new(0)),
                 mime: if audio_only { "audio/mp4" } else { "video/mp4" },
             },

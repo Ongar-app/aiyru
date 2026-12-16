@@ -172,26 +172,39 @@ impl Effect {
     }
 }
 
-/// Сдвигает субтитры к началу вырезанного фрагмента.
-fn shift(cues: Vec<subtitles::Cue>, offset_ms: u64) -> Vec<subtitles::Cue> {
-    cues.into_iter()
-        .filter(|c| c.end_ms > offset_ms)
-        .map(|c| subtitles::Cue {
-            start_ms: c.start_ms.saturating_sub(offset_ms),
-            end_ms: c.end_ms - offset_ms,
-            text: c.text,
-        })
-        .collect()
+/// Переносит субтитры на время готового файла: после обрезки или монтажа
+/// остались только куски `ranges` (мс), склеенные по порядку.
+fn remap(cues: Vec<subtitles::Cue>, ranges: &[(u64, Option<u64>)]) -> Vec<subtitles::Cue> {
+    if ranges.is_empty() {
+        return cues;
+    }
+    let mut out = Vec::new();
+    let mut at = 0u64; // где в готовом файле начинается текущий кусок
+    for &(start, end) in ranges {
+        let end = end.unwrap_or(u64::MAX);
+        for c in &cues {
+            if c.end_ms <= start || c.start_ms >= end {
+                continue;
+            }
+            out.push(subtitles::Cue {
+                start_ms: at + c.start_ms.max(start) - start,
+                end_ms: at + c.end_ms.min(end) - start,
+                text: c.text.clone(),
+            });
+        }
+        at = at.saturating_add(end.saturating_sub(start));
+    }
+    out
 }
 
-/// Запускает обработку. `offset_ms` — откуда начинался вырезанный фрагмент
+/// Запускает обработку. `ranges` — какие куски исходника вошли в файл
 /// (чтобы субтитры совпали с речью). В `progress` пишет обработанные миллисекунды.
-pub async fn run(input: &Path, output: &Path, effect: &Effect, offset_ms: u64, progress: Arc<AtomicU64>) -> Result<(), String> {
+pub async fn run(input: &Path, output: &Path, effect: &Effect, ranges: &[(u64, Option<u64>)], progress: Arc<AtomicU64>) -> Result<(), String> {
     let dir = input.parent().ok_or("нет папки")?;
     if let Some(s) = &effect.subs {
         let url = subtitles::track_url(&s.url).ok_or("неверная ссылка на субтитры")?;
         let cues = subtitles::fetch_cues(url, s.tlang.as_deref()).await.map_err(|(_, m)| m.to_string())?;
-        let cues = shift(cues, offset_ms);
+        let cues = remap(cues, ranges);
         if cues.is_empty() {
             return Err("в этом фрагменте нет субтитров".into());
         }
@@ -261,10 +274,14 @@ mod tests {
     }
 
     #[test]
-    fn shifts_subtitles() {
+    fn remaps_subtitles() {
         let c = |s, e| subtitles::Cue { start_ms: s, end_ms: e, text: "x".into() };
-        let out = shift(vec![c(0, 900), c(500, 1500), c(2000, 3000)], 1000);
-        assert_eq!(out, vec![c(0, 500), c(1000, 2000)]);
+        let cues = vec![c(0, 900), c(500, 1500), c(2000, 3000), c(10_000, 11_000)];
+        assert_eq!(remap(cues.clone(), &[]), cues);
+        // Один фрагмент с 1 секунды до конца.
+        assert_eq!(remap(cues.clone(), &[(1000, None)]), vec![c(0, 500), c(1000, 2000), c(9000, 10_000)]);
+        // Монтаж: 2–3 с, потом 10–10.5 с.
+        assert_eq!(remap(cues, &[(2000, Some(3000)), (10_000, Some(10_500))]), vec![c(0, 1000), c(1000, 1500)]);
     }
 
     /// Настоящий ffmpeg: проверяется, только если он установлен.
@@ -288,7 +305,7 @@ mod tests {
                 let effect = fx(Some(kind), None);
                 let dst = dir.join(format!("out-{kind}.{}", effect.output().ext));
                 let progress = Arc::new(AtomicU64::new(0));
-                run(&src, &dst, &effect, 0, progress.clone()).await.unwrap_or_else(|e| panic!("{kind}: {e}"));
+                run(&src, &dst, &effect, &[], progress.clone()).await.unwrap_or_else(|e| panic!("{kind}: {e}"));
                 assert!(std::fs::metadata(&dst).unwrap().len() > 1000, "{kind}");
             }
             // Вшитые субтитры (казахские буквы), на обычном и вертикальном видео.

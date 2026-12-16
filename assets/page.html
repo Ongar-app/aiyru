@@ -388,6 +388,11 @@
         .edit-box summary { cursor: pointer; font-weight: 600; }
         .edit-box .options { margin-top: 10px; }
         .edit-time { width: 90px; padding: 7px 10px; font-size: 15px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--field-solid); color: var(--ink); }
+        .edit-seg { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
+        .edit-seg .seg-n, .seg-n { min-width: 22px; color: var(--muted); font-weight: 700; }
+        .seg-del { width: 32px; height: 32px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--glass); color: var(--ink); cursor: pointer; font-size: 18px; line-height: 1; }
+        .seg-del:hover { background: var(--glass-2); }
+        .seg-add { margin-top: 10px; padding: 8px 14px; font-size: 14px; border-radius: 12px; }
         .edit-note { color: var(--err-ink); }
         .edit-note:empty { display: none; }
         .crown[hidden] { display: none; }
@@ -653,8 +658,13 @@
                                     <details class="edit-box" id="edit-box">
                                         <summary>✂ <span data-i18n="editTitle"></span> <span class="crown" id="edit-crown">👑</span></summary>
                                         <div class="options">
+                                            <span class="seg-n" id="seg-n1" hidden>1.</span>
                                             <label><span data-i18n="editFrom"></span> <input id="edit-start" class="edit-time" placeholder="0:00" autocomplete="off"></label>
                                             <label><span data-i18n="editTo"></span> <input id="edit-end" class="edit-time" data-i18n-ph="editToPh" autocomplete="off"></label>
+                                        </div>
+                                        <div id="edit-segs"></div>
+                                        <button type="button" class="btn btn-plain seg-add" id="seg-add">＋ <span data-i18n="segAdd"></span></button>
+                                        <div class="options">
                                             <label><span data-i18n="editFormat"></span>
                                                 <select id="edit-format">
                                                     <option value="" data-i18n="fmtKeep"></option>
@@ -666,6 +676,7 @@
                                             </label>
                                         </div>
                                         <p class="meta" data-i18n="editHint"></p>
+                                        <p class="meta" id="seg-hint" data-i18n="segHint" hidden></p>
                                         <p class="meta edit-note" id="edit-note"></p>
                                     </details>
                                     <details class="edit-box" id="fx-box">
