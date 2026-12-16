@@ -44,6 +44,9 @@ pub const MAX_TOTAL: f64 = 30.0 * 60.0;
 /// Больше реплик и звуков не берём.
 const MAX_VOICES: usize = 300;
 const MAX_SOUNDS: usize = 20;
+const MAX_TEXTS: usize = 50;
+/// Длина затемнения между фрагментами, секунд.
+const FADE: f64 = 0.35;
 /// Самая длинная реплика, знаков.
 const MAX_LINE: usize = 600;
 /// Самый большой загружаемый звук.
@@ -102,8 +105,43 @@ pub struct Sound {
     pub repeat: bool,
 }
 
+/// Надпись поверх ролика с секунды `at` на `dur` секунд.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct Caption {
+    pub at: f64,
+    pub dur: f64,
+    pub text: String,
+    /// "top", "center" или "bottom" (по умолчанию).
+    #[serde(default)]
+    pub pos: String,
+    /// "s", "m" (по умолчанию) или "l".
+    #[serde(default)]
+    pub size: String,
+    /// "box" — на тёмной плашке (по умолчанию), "outline" — с обводкой.
+    #[serde(default)]
+    pub style: String,
+}
+
+/// Логотип в углу на весь ролик.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct Logo {
+    pub file: String,
+    /// "tl", "tr" (по умолчанию), "bl", "br".
+    #[serde(default)]
+    pub pos: String,
+    /// Ширина логотипа — доля ширины кадра (0.05–0.4).
+    pub size: Option<f64>,
+    pub opacity: Option<f64>,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct Project {
+    #[serde(default)]
+    pub texts: Vec<Caption>,
+    pub logo: Option<Logo>,
+    /// "fade" — плавное затемнение между фрагментами.
+    #[serde(default)]
+    pub transition: String,
     pub clips: Vec<Clip>,
     #[serde(default)]
     pub voices: Vec<VoiceLine>,
@@ -184,6 +222,33 @@ impl Project {
             if x.volume.map_or(false, |v| !v.is_finite() || !(0.0..=2.0).contains(&v)) {
                 return Err("Громкость — от 0 до 200%.");
             }
+        }
+        if self.texts.len() > MAX_TEXTS {
+            return Err("Слишком много надписей: не больше 50.");
+        }
+        for c in &mut self.texts {
+            c.text = c.text.lines().map(|l| l.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n");
+            if !c.at.is_finite() || c.at < 0.0 || !c.dur.is_finite() || c.dur < 0.3 || c.at > MAX_TOTAL {
+                return Err("Неверное время надписи.");
+            }
+            if c.text.chars().count() > 200 {
+                return Err("Надпись слишком длинная: не больше 200 знаков.");
+            }
+            if !matches!(c.pos.as_str(), "" | "top" | "center" | "bottom") || !matches!(c.size.as_str(), "" | "s" | "m" | "l")
+                || !matches!(c.style.as_str(), "" | "box" | "outline") {
+                return Err("Неверный вид надписи.");
+            }
+        }
+        self.texts.retain(|c| !c.text.is_empty());
+        if let Some(l) = &self.logo {
+            if !valid_id(&l.file) || !matches!(l.pos.as_str(), "" | "tl" | "tr" | "bl" | "br")
+                || l.size.map_or(false, |v| !v.is_finite() || !(0.05..=0.4).contains(&v))
+                || l.opacity.map_or(false, |v| !v.is_finite() || !(0.1..=1.0).contains(&v)) {
+                return Err("Неверные данные логотипа.");
+            }
+        }
+        if !matches!(self.transition.as_str(), "" | "none" | "fade") {
+            return Err("Неизвестный переход.");
         }
         if !matches!(self.format.as_str(), "" | "16:9" | "9:16" | "1:1") {
             return Err("Неизвестный формат кадра.");
@@ -360,8 +425,8 @@ fn parse_duration(s: &str) -> Option<f64> {
 }
 
 /// Фильтр картинки: кадр любой формы → ровно w×h, 30 кадров/с, длина ровно `dur`.
-pub fn video_filter(fit: &str, w: u32, h: u32, dur: f64) -> String {
-    let tail = format!("setsar=1,fps={FPS},format=yuv420p,tpad=stop_mode=clone:stop_duration={dur:.3}");
+pub fn video_filter(fit: &str, w: u32, h: u32, dur: f64, extra: &str) -> String {
+    let tail = format!("setsar=1,fps={FPS},format=yuv420p,tpad=stop_mode=clone:stop_duration={dur:.3}{extra}");
     match fit {
         "crop" => format!("[0:v]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},{tail}[v]"),
         "pad" => format!(
@@ -386,6 +451,9 @@ pub struct Piece {
     /// Есть ли у фрагмента звук.
     pub has_audio: bool,
     pub volume: f64,
+    /// Плавно появиться из чёрного и уйти в чёрное (переход между фрагментами).
+    pub fade_in: bool,
+    pub fade_out: bool,
 }
 
 /// Запускает ffmpeg и пишет в `progress` обработанные миллисекунды (плюс `base`).
@@ -419,6 +487,22 @@ fn ffmpeg_cmd() -> tokio::process::Command {
     cmd
 }
 
+/// Затемнение в начале и конце куска: (для картинки, для звука), каждое начинается с запятой.
+fn fades(p: &Piece) -> (String, String) {
+    let d = FADE.min(p.dur / 3.0);
+    let out_at = (p.dur - d).max(0.0);
+    let (mut v, mut a) = (String::new(), String::new());
+    if p.fade_in {
+        v.push_str(&format!(",fade=t=in:st=0:d={d:.3}"));
+        a.push_str(&format!(",afade=t=in:st=0:d={d:.3}"));
+    }
+    if p.fade_out {
+        v.push_str(&format!(",fade=t=out:st={out_at:.3}:d={d:.3}"));
+        a.push_str(&format!(",afade=t=out:st={out_at:.3}:d={d:.3}"));
+    }
+    (v, a)
+}
+
 /// Вырезает кусок и приводит его к общему виду: H.264 w×h 30 к/с, звук AAC 48 кГц стерео.
 pub async fn render_piece(p: &Piece, fit: &str, (w, h): (u32, u32), out: &Path, progress: &AtomicU64, base: u64) -> Result<(), String> {
     let mut cmd = ffmpeg_cmd();
@@ -439,10 +523,11 @@ pub async fn render_piece(p: &Piece, fit: &str, (w, h): (u32, u32), out: &Path, 
         (None, true) => Some("0:a:0"),
         _ => None,
     };
-    let mut graph = video_filter(fit, w, h, p.dur);
+    let (vfade, afade) = fades(p);
+    let mut graph = video_filter(fit, w, h, p.dur, &vfade);
     match audio_in {
         Some(a) => graph.push_str(&format!(
-            ";[{a}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={:.2},apad[a]",
+            ";[{a}]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={:.2},apad{afade}[a]",
             p.volume
         )),
         None => {
@@ -497,7 +582,7 @@ async fn voice_tracks(lines: &[VoiceLine], total: f64, dir: &Path) -> Result<Vec
 
 /// Аргументы ffmpeg для сведения: вход 0 — склеенный ролик, потом голоса, потом звуки.
 /// Картинка копируется, звук собирается заново и длится ровно как ролик.
-pub fn mix_args(video: &Path, voices: &[PathBuf], sounds: &[(PathBuf, Sound)], total: f64, duck: bool) -> Vec<String> {
+pub fn mix_args(video: &Path, voices: &[PathBuf], sounds: &[(PathBuf, Sound)], total: f64, duck: bool, pic: Option<&Picture>) -> Vec<String> {
     let mut a: Vec<String> = vec!["-i".into(), video.to_string_lossy().into()];
     for v in voices {
         a.extend(["-i".into(), v.to_string_lossy().into()]);
@@ -557,12 +642,114 @@ pub fn mix_args(video: &Path, voices: &[PathBuf], sounds: &[(PathBuf, Sound)], t
     } else {
         g.push(format!("{bed_out}alimiter=limit=0.95[a]"));
     }
+    // Надписи и логотип: картинка перекодируется, иначе копируется как есть.
+    let vmap = match pic.filter(|p| !p.is_empty()) {
+        Some(p) => {
+            let mut chain = "[0:v]".to_string();
+            if let Some((path, l)) = &p.logo {
+                let input = 1 + nv + sounds.len();
+                a.extend(["-loop".into(), "1".into(), "-i".into(), path.to_string_lossy().into()]);
+                let lw = ((p.w as f64 * l.size.unwrap_or(0.18)) as u32).max(16) / 2 * 2;
+                let m = (p.w.min(p.h) as f64 * 0.04) as u32;
+                let (x, y) = match l.pos.as_str() {
+                    "tl" => (format!("{m}"), format!("{m}")),
+                    "bl" => (format!("{m}"), format!("H-h-{m}")),
+                    "br" => (format!("W-w-{m}"), format!("H-h-{m}")),
+                    _ => (format!("W-w-{m}"), format!("{m}")),
+                };
+                g.push(format!("[{input}:v]scale={lw}:-2,format=rgba,colorchannelmixer=aa={:.2}[lg]", l.opacity.unwrap_or(0.9)));
+                g.push(format!("[0:v][lg]overlay={x}:{y}:shortest=1[vl]"));
+                chain = "[vl]".into();
+            }
+            let texts: Vec<String> = p.texts.iter().enumerate().map(|(i, c)| caption_filter(i, c, p.w, p.h, p.font)).collect();
+            if texts.is_empty() {
+                g.push(format!("{chain}null[vout]"));
+            } else {
+                g.push(format!("{chain}{}[vout]", texts.join(",")));
+            }
+            vec!["-map", "[vout]", "-map", "[a]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+        }
+        None => vec!["-map", "0:v:0", "-map", "[a]", "-c:v", "copy"],
+    };
     a.extend(["-filter_complex".into(), g.join(";")]);
-    for x in ["-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"] {
+    for x in vmap.into_iter().chain(["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"]) {
         a.push(x.into());
     }
     a.extend(["-t".into(), format!("{total:.3}")]);
     a
+}
+
+/// Что положить поверх картинки.
+pub struct Picture {
+    pub texts: Vec<Caption>,
+    pub logo: Option<(PathBuf, Logo)>,
+    pub w: u32,
+    pub h: u32,
+    /// В папке задания лежит font.ttf (иначе шрифт ищет сам ffmpeg).
+    pub font: bool,
+}
+
+impl Picture {
+    fn is_empty(&self) -> bool {
+        self.texts.is_empty() && self.logo.is_none()
+    }
+}
+
+/// drawtext для надписи `i`: текст лежит в файле t{i}.txt в папке, где запускается ffmpeg
+/// (так не нужно экранировать кавычки, двоеточия и пути Windows).
+pub fn caption_filter(i: usize, c: &Caption, w: u32, h: u32, font: bool) -> String {
+    let base = w.min(h) as f64;
+    let size = (base * match c.size.as_str() { "s" => 0.045, "l" => 0.085, _ => 0.06 }) as u32;
+    let y = match c.pos.as_str() {
+        "top" => format!("{}", (h as f64 * 0.07) as u32),
+        "center" => "(h-text_h)/2".to_string(),
+        _ => format!("h-text_h-{}", (h as f64 * 0.09) as u32),
+    };
+    let look = if c.style == "outline" {
+        format!("borderw={}:bordercolor=black@0.9", (size / 14).max(2))
+    } else {
+        format!("box=1:boxcolor=black@0.55:boxborderw={}", (size / 3).max(6))
+    };
+    let (a, b) = (c.at, c.at + c.dur);
+    let fade = 0.25f64.min(c.dur / 3.0);
+    let face = if font { "fontfile=font.ttf" } else { "font=Sans" };
+    format!(
+        "drawtext={face}:textfile=t{i}.txt:fontsize={size}:fontcolor=white:line_spacing={}:x=(w-text_w)/2:y={y}:{look}:\
+         enable='between(t,{a:.3},{b:.3})':alpha='if(lt(t,{fa:.3}),(t-{a:.3})/{fade:.3},if(gt(t,{fb:.3}),({b:.3}-t)/{fade:.3},1))'",
+        size / 4,
+        fa = a + fade,
+        fb = b - fade,
+    )
+}
+
+/// Шрифт для надписей с казахскими и русскими буквами: MONTAGE_FONT или известные места.
+fn font_file() -> Option<PathBuf> {
+    let mut list: Vec<PathBuf> = std::env::var("MONTAGE_FONT").ok().map(PathBuf::from).into_iter().collect();
+    for f in ["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+              "C:\\Windows\\Fonts\\arialbd.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf"] {
+        list.push(PathBuf::from(f));
+    }
+    list.into_iter().find(|p| p.exists())
+}
+
+/// Кладёт тексты надписей и шрифт в папку задания.
+async fn prepare_picture(project: &Project, dir: &Path) -> Result<Option<Picture>, String> {
+    let logo = match &project.logo {
+        Some(l) => Some((upload_path(&l.file).ok_or("логотип больше не хранится на сервере: загрузите его снова")?, l.clone())),
+        None => None,
+    };
+    if project.texts.is_empty() && logo.is_none() {
+        return Ok(None);
+    }
+    for (i, c) in project.texts.iter().enumerate() {
+        tokio::fs::write(dir.join(format!("t{i}.txt")), &c.text).await.map_err(|e| e.to_string())?;
+    }
+    let font = match font_file() {
+        Some(f) => tokio::fs::copy(&f, dir.join("font.ttf")).await.is_ok(),
+        None => false,
+    };
+    let (w, h) = project.size();
+    Ok(Some(Picture { texts: project.texts.clone(), logo, w, h, font }))
 }
 
 // ---------- свои звуки ----------
@@ -587,7 +774,8 @@ fn upload_path(id: &str) -> Option<PathBuf> {
 }
 
 // POST /montage/upload — тело запроса: сам файл (звук или видео со звуком).
-pub async fn upload_handler(headers: HeaderMap, body: axum::body::Body) -> Response {
+pub async fn upload_handler(headers: HeaderMap, Query(q): Query<HashMap<String, String>>, body: axum::body::Body) -> Response {
+    let image = q.get("kind").map_or(false, |k| k == "image");
     if !premium(&headers) {
         return bad(StatusCode::FORBIDDEN, "Монтаж доступен в Премиуме.");
     }
@@ -614,16 +802,36 @@ pub async fn upload_handler(headers: HeaderMap, body: axum::body::Body) -> Respo
         }
     }
     drop(file);
-    let (duration, audio) = match probe(&path.to_string_lossy()).await {
-        Ok(x) => x,
-        Err(_) => return bad(StatusCode::BAD_REQUEST, "Это не звук и не видео."),
+    let (duration, audio) = if image {
+        if !is_picture_file(&path).await {
+            return bad(StatusCode::BAD_REQUEST, "Это не картинка (нужен PNG или JPG).");
+        }
+        (None, false)
+    } else {
+        match probe(&path.to_string_lossy()).await {
+            Ok(x) => x,
+            Err(_) => return bad(StatusCode::BAD_REQUEST, "Это не звук и не видео."),
+        }
     };
-    if !audio {
+    if !image && !audio {
         return bad(StatusCode::BAD_REQUEST, "В файле нет звука.");
     }
     purge_expired();
     uploads().lock().unwrap().insert(id.clone(), Upload { dir: guard, created: Instant::now() });
     Json(json!({ "id": id, "duration": duration })).into_response()
+}
+
+/// Картинка ли это (PNG, JPG, WebP): ffmpeg видит в ней один кадр.
+async fn is_picture_file(path: &Path) -> bool {
+    let out = tokio::process::Command::new(ffmpeg_path())
+        .arg("-hide_banner").arg("-i").arg(path)
+        .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).kill_on_drop(true)
+        .output().await;
+    out.map(|o| {
+        let e = String::from_utf8_lossy(&o.stderr);
+        e.contains("Video: png") || e.contains("Video: mjpeg") || e.contains("Video: webp")
+    })
+    .unwrap_or(false)
 }
 
 #[derive(Deserialize)]
@@ -778,7 +986,9 @@ async fn run_job(state: Arc<AppState>, id: String, project: Project, dir: PathBu
         if dur < MIN_CLIP {
             return fail(&id, format!("Фрагмент {n}: начало позже конца видео."));
         }
-        pieces.push(Piece { media, start: c.start, dur, has_audio, volume: c.volume.unwrap_or(1.0) });
+        let fade = project.transition == "fade";
+        let last = i + 1 == project.clips.len();
+        pieces.push(Piece { media, start: c.start, dur, has_audio, volume: c.volume.unwrap_or(1.0), fade_in: fade && i > 0, fade_out: fade && !last });
     }
     let total: f64 = pieces.iter().map(|p| p.dur).sum();
     if total > MAX_TOTAL {
@@ -810,7 +1020,7 @@ async fn run_job(state: Arc<AppState>, id: String, project: Project, dir: PathBu
     update(&id, |j| j.stage = Stage::Joining);
     let out = jobs().lock().unwrap().get(&id).map(|j| j.out.clone());
     let Some(out) = out else { return };
-    let layered = !project.voices.is_empty() || !project.sounds.is_empty();
+    let layered = !project.voices.is_empty() || !project.sounds.is_empty() || !project.texts.is_empty() || project.logo.is_some();
     let joined = if layered { dir.join("joined.mp4") } else { out.clone() };
     if let Err(e) = join_pieces(&parts, &joined).await {
         tracing::warn!("montage[{id}]: склейка: {e}");
@@ -822,7 +1032,9 @@ async fn run_job(state: Arc<AppState>, id: String, project: Project, dir: PathBu
 
     // 4. Озвучка и свои звуки поверх.
     if layered {
-        update(&id, |j| j.stage = Stage::Voicing);
+        if !project.voices.is_empty() {
+            update(&id, |j| j.stage = Stage::Voicing);
+        }
         let voices = match voice_tracks(&project.voices, total, &dir).await {
             Ok(v) => v,
             Err(e) => return fail(&id, format!("Не удалось озвучить текст: {e}.")),
@@ -836,10 +1048,14 @@ async fn run_job(state: Arc<AppState>, id: String, project: Project, dir: PathBu
                 sounds.push((path, x.clone()));
             }
         }
+        let pic = match prepare_picture(&project, &dir).await {
+            Ok(p) => p,
+            Err(e) => return fail(&id, format!("Не удалось подготовить надписи: {e}.")),
+        };
         update(&id, |j| j.stage = Stage::Mixing);
         progress.store(0, Ordering::Relaxed);
         let mut cmd = ffmpeg_cmd();
-        cmd.args(mix_args(&joined, &voices, &sounds, total, project.duck.unwrap_or(true))).arg(&out);
+        cmd.current_dir(&dir).args(mix_args(&joined, &voices, &sounds, total, project.duck.unwrap_or(true), pic.as_ref())).arg(&out);
         if let Err(e) = run_ffmpeg(cmd, &progress, 0).await {
             tracing::warn!("montage[{id}]: сведение звука: {e}");
             return fail(&id, "Не удалось наложить голос и звуки.".into());
@@ -1090,7 +1306,7 @@ mod tests {
         Clip { link: "https://youtu.be/x".into(), start, end, volume: None }
     }
     fn project(clips: Vec<Clip>) -> Project {
-        Project { clips, voices: vec![], sounds: vec![], duck: None, format: String::new(), fit: String::new(), quality: String::new(), filename: None }
+        Project { clips, voices: vec![], sounds: vec![], duck: None, texts: vec![], logo: None, transition: String::new(), format: String::new(), fit: String::new(), quality: String::new(), filename: None }
     }
 
     #[test]
@@ -1177,10 +1393,10 @@ mod tests {
         assert!(!a);
         let media = |p: &Path| Media { video: p.to_string_lossy().into(), audio: None, hls: false, preview: None, preview_silent: false, title: None };
         let pieces = [
-            Piece { media: media(&wide), start: 1.0, dur: 2.0, has_audio: true, volume: 1.0 },
-            Piece { media: media(&tall), start: 0.5, dur: 1.5, has_audio: false, volume: 1.0 },
+            Piece { media: media(&wide), start: 1.0, dur: 2.0, has_audio: true, volume: 1.0, fade_in: false, fade_out: false },
+            Piece { media: media(&tall), start: 0.5, dur: 1.5, has_audio: false, volume: 1.0, fade_in: true, fade_out: true },
             // Конец дальше длины видео: последний кадр держится до нужной длины.
-            Piece { media: media(&wide), start: 5.0, dur: 1.5, has_audio: true, volume: 0.5 },
+            Piece { media: media(&wide), start: 5.0, dur: 1.5, has_audio: true, volume: 0.5, fade_in: true, fade_out: false },
         ];
         let progress = AtomicU64::new(0);
         let mut parts = Vec::new();
@@ -1213,7 +1429,7 @@ mod tests {
         assert!(d.unwrap() > 5.0);
         let media = Media { video: url, audio: None, hls: false, preview: None, preview_silent: false, title: None };
         let out = dir.join("c.mp4");
-        render_piece(&Piece { media, start: 10.0, dur: 3.0, has_audio: a, volume: 1.0 }, "blur", (720, 1280), &out, &AtomicU64::new(0), 0).await.unwrap();
+        render_piece(&Piece { media, start: 10.0, dur: 3.0, has_audio: a, volume: 1.0, fade_in: false, fade_out: false }, "blur", (720, 1280), &out, &AtomicU64::new(0), 0).await.unwrap();
         assert!(std::fs::metadata(&out).unwrap().len() > 10_000);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1221,13 +1437,13 @@ mod tests {
     #[test]
     fn mix_graph() {
         let x = Sound { file: "a".into(), at: 2.0, from: 1.0, dur: None, volume: Some(0.3), repeat: true };
-        let a = mix_args(Path::new("j.mp4"), &[PathBuf::from("v.wav")], &[(PathBuf::from("m.mp3"), x)], 10.0, true);
+        let a = mix_args(Path::new("j.mp4"), &[PathBuf::from("v.wav")], &[(PathBuf::from("m.mp3"), x)], 10.0, true, None);
         let g = &a[a.iter().position(|s| s == "-filter_complex").unwrap() + 1];
         assert!(g.contains("[2:a]atrim=start=1.000:duration=8.000"), "{g}");
         assert!(g.contains("adelay=2000|2000"));
         assert!(g.contains("sidechaincompress"));
         assert!(a.windows(2).any(|w| w[0] == "-stream_loop"));
-        let plain = mix_args(Path::new("j.mp4"), &[PathBuf::from("v.wav")], &[], 10.0, false);
+        let plain = mix_args(Path::new("j.mp4"), &[PathBuf::from("v.wav")], &[], 10.0, false, None);
         let g = &plain[plain.iter().position(|s| s == "-filter_complex").unwrap() + 1];
         assert!(!g.contains("sidechain") && g.contains("[base][vo]amix"), "{g}");
     }
@@ -1259,7 +1475,15 @@ mod tests {
         let x = Sound { file: "a".into(), at: 1.0, from: 0.0, dur: None, volume: Some(0.5), repeat: true };
         let out = dir.join("out.mp4");
         let mut cmd = ffmpeg_cmd();
-        cmd.args(mix_args(&video, &voices, &[(music, x)], 8.0, true)).arg(&out);
+        // Надпись и логотип тоже: шрифт кладётся в папку, как в настоящем задании.
+        let logo = dir.join("logo.png");
+        assert!(mk(&["-f", "lavfi", "-i", "color=c=red:s=64x32", "-frames:v", "1"], &logo));
+        std::fs::write(dir.join("t0.txt"), "Сәлем, әлем!\nАлматы: 2026").unwrap();
+        let font = font_file().map(|f| std::fs::copy(f, dir.join("font.ttf")).is_ok()).unwrap_or(false);
+        let cap = Caption { at: 1.0, dur: 3.0, text: String::new(), pos: String::new(), size: "l".into(), style: String::new() };
+        let lg = Logo { file: "x".into(), pos: "br".into(), size: Some(0.2), opacity: Some(0.8) };
+        let pic = Picture { texts: vec![cap], logo: Some((logo, lg)), w: 320, h: 180, font };
+        cmd.current_dir(&dir).args(mix_args(&video, &voices, &[(music, x)], 8.0, true, Some(&pic))).arg(&out);
         run_ffmpeg(cmd, &AtomicU64::new(0), 0).await.unwrap();
         let info = std::process::Command::new(ffmpeg_path()).arg("-hide_banner").arg("-i").arg(&out).output().unwrap();
         let d = parse_duration(&String::from_utf8_lossy(&info.stderr)).unwrap();
