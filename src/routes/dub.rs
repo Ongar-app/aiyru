@@ -226,10 +226,6 @@ async fn synthesize(v: &VoiceFile, items: &[(String, PathBuf, f32)]) -> Result<(
 
 /// Делает дорожку озвучки `dir/dub.wav` по субтитрам (уже на времени готового файла).
 pub async fn make_track(cues: &[Cue], voice_id: &str, dir: &Path) -> Result<PathBuf, String> {
-    let v = voice(voice_id).ok_or("неизвестный голос")?;
-    if !available().contains(&voice_id) {
-        return Err("озвучка не установлена на сервере".into());
-    }
     let list = phrases(cues);
     if list.is_empty() {
         return Err("нет текста для озвучки".into());
@@ -237,7 +233,30 @@ pub async fn make_track(cues: &[Cue], voice_id: &str, dir: &Path) -> Result<Path
     if list.len() > MAX_PHRASES {
         return Err("видео слишком длинное для озвучки: выберите фрагмент".into());
     }
-    let tts = dir.join("tts");
+    render_phrases(&list, voice_id, dir, "dub.wav").await
+}
+
+/// Дорожка из готовых реплик (время начала в мс, текст): каждая звучит со своего места,
+/// реплики не склеиваются. Если реплика не успевает до следующей, голос говорит быстрее.
+pub async fn make_lines(lines: &[(u64, String)], voice_id: &str, dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let mut list: Vec<Phrase> = lines
+        .iter()
+        .map(|(at, text)| Phrase { start_ms: *at, end_ms: at + 60_000, text: text.split_whitespace().collect::<Vec<_>>().join(" ") })
+        .filter(|p| !p.text.is_empty())
+        .collect();
+    list.sort_by_key(|p| p.start_ms);
+    if list.is_empty() {
+        return Err("нет текста для озвучки".into());
+    }
+    render_phrases(&list, voice_id, dir, name).await
+}
+
+async fn render_phrases(list: &[Phrase], voice_id: &str, dir: &Path, name: &str) -> Result<PathBuf, String> {
+    let v = voice(voice_id).ok_or("неизвестный голос")?;
+    if !available().contains(&voice_id) {
+        return Err("озвучка не установлена на сервере".into());
+    }
+    let tts = dir.join(format!("tts-{}", name.trim_end_matches(".wav")));
     tokio::fs::create_dir_all(&tts).await.map_err(|e| e.to_string())?;
     let file = |i: usize| tts.join(format!("{i:05}.wav"));
     let items: Vec<(String, PathBuf, f32)> = list.iter().enumerate().map(|(i, p)| (p.text.clone(), file(i), 1.0)).collect();
@@ -266,7 +285,7 @@ pub async fn make_track(cues: &[Cue], voice_id: &str, dir: &Path) -> Result<Path
     }
 
     // Собираем одну дорожку: каждая фраза со своего времени, без наложений.
-    let out = dir.join("dub.wav");
+    let out = dir.join(name);
     let first = read_wav(&file(0))?;
     let (rate, channels) = (first.rate, first.channels);
     let per_ms = |ms: u64| ms * rate as u64 * channels as u64 / 1000;
@@ -343,7 +362,7 @@ mod tests {
         let wav = read_wav(&track).unwrap();
         let ms = wav.samples.len() as u64 * 1000 / wav.rate as u64;
         assert!(ms > 3000 && ms < 9000, "{ms}");
-        assert!(!dir.join("tts").exists());
+        assert!(!dir.join("tts-dub").exists());
         // Голос поверх видео со звуком.
         let src = dir.join("in.mp4");
         let ok = std::process::Command::new(crate::routes::merge::ffmpeg_path())

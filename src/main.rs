@@ -91,6 +91,7 @@ async fn main() {
         .route("/montage/file", get(routes::montage::file_handler))
         .route("/montage/media", get(routes::montage::media_handler))
         .route("/montage/frame", get(routes::montage::frame_handler))
+        .route("/montage/say", post(routes::montage::say_handler))
         .route("/montage", get(routes::page_handler))
         .route("/offer", get(routes::page_handler))
         .route("/rightholders", get(routes::page_handler))
@@ -107,6 +108,8 @@ async fn main() {
         .layer(RequestBodyLimitLayer::new(64 * 1024))
         // Пересказ может прийти с текстом распознанной речи: ему можно больше.
         .route("/summary", post(routes::summary::handler).layer(RequestBodyLimitLayer::new(2 * 1024 * 1024)))
+        // Свой звук или музыка для монтажа: файл приходит телом запроса.
+        .route("/montage/upload", post(routes::montage::upload_handler).layer(RequestBodyLimitLayer::new(routes::montage::MAX_UPLOAD + 1024)))
         .layer(cors)
         .with_state(state.clone());
 

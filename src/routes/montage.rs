@@ -11,6 +11,12 @@
 //! POST /montage/start {проект}     → { id }
 //! GET  /montage/status?id=…        → этап и прогресс
 //! GET  /montage/file?id=…          → готовый ролик (после отдачи удаляется)
+//! POST /montage/upload             → свой звук или музыка (тело запроса — файл) → { id }
+//! POST /montage/say {text, voice}  → послушать реплику (WAV)
+//!
+//! Поверх склеенного ролика кладутся реплики, озвученные Piper (каждая со своего
+//! места на шкале), и свои звуки или музыка. Пока звучит голос, звук видео и музыка
+//! приглушаются.
 
 use axum::{
     extract::{Query, State},
@@ -35,6 +41,15 @@ use crate::AppState;
 pub const MAX_CLIPS: usize = 30;
 /// Самый длинный готовый ролик, секунд.
 pub const MAX_TOTAL: f64 = 30.0 * 60.0;
+/// Больше реплик и звуков не берём.
+const MAX_VOICES: usize = 300;
+const MAX_SOUNDS: usize = 20;
+/// Самая длинная реплика, знаков.
+const MAX_LINE: usize = 600;
+/// Самый большой загружаемый звук.
+pub const MAX_UPLOAD: usize = 60 * 1024 * 1024;
+/// Сколько хранится загруженный звук.
+const UPLOAD_TTL: Duration = Duration::from_secs(4 * 60 * 60);
 /// Самый короткий фрагмент, секунд.
 const MIN_CLIP: f64 = 0.3;
 /// Кадров в секунду в готовом ролике.
@@ -61,9 +76,41 @@ pub struct Clip {
     pub volume: Option<f64>,
 }
 
+/// Реплика для озвучки: текст звучит с секунды `at` готового ролика.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct VoiceLine {
+    pub at: f64,
+    pub text: String,
+    /// kk_f, kk_m, ru_f, ru_m
+    pub voice: String,
+}
+
+/// Свой звук или музыка: загруженный файл звучит с секунды `at`.
+#[derive(Deserialize, Clone, Debug, PartialEq)]
+pub struct Sound {
+    pub file: String,
+    #[serde(default)]
+    pub at: f64,
+    /// С какой секунды самого файла начать.
+    #[serde(default)]
+    pub from: f64,
+    /// Сколько секунд звучать. Пусто — весь файл (или до конца ролика при повторе).
+    pub dur: Option<f64>,
+    pub volume: Option<f64>,
+    /// Повторять до конца ролика (фоновая музыка).
+    #[serde(default, rename = "loop")]
+    pub repeat: bool,
+}
+
 #[derive(Deserialize, Clone, Debug)]
 pub struct Project {
     pub clips: Vec<Clip>,
+    #[serde(default)]
+    pub voices: Vec<VoiceLine>,
+    #[serde(default)]
+    pub sounds: Vec<Sound>,
+    /// Приглушать звук видео и музыку, пока звучит голос (по умолчанию да).
+    pub duck: Option<bool>,
     /// "16:9" (по умолчанию), "9:16" или "1:1".
     #[serde(default)]
     pub format: String,
@@ -106,6 +153,37 @@ impl Project {
         }
         if known > MAX_TOTAL {
             return Err("Ролик длиннее 30 минут: сократите фрагменты.");
+        }
+        if self.voices.len() > MAX_VOICES {
+            return Err("Слишком много реплик для озвучки: не больше 300.");
+        }
+        for v in &mut self.voices {
+            v.text = v.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !v.at.is_finite() || v.at < 0.0 || v.at > MAX_TOTAL {
+                return Err("Неверное время реплики.");
+            }
+            if v.text.chars().count() > MAX_LINE {
+                return Err("Реплика слишком длинная: не больше 600 знаков.");
+            }
+            if !super::dub::known(&v.voice) {
+                return Err("Неизвестный голос.");
+            }
+        }
+        self.voices.retain(|v| !v.text.is_empty());
+        if self.sounds.len() > MAX_SOUNDS {
+            return Err("Слишком много звуков: не больше 20.");
+        }
+        for x in &self.sounds {
+            let ok_num = |v: f64| v.is_finite() && v >= 0.0;
+            if !valid_id(&x.file) || !ok_num(x.at) || !ok_num(x.from) || x.at > MAX_TOTAL {
+                return Err("Неверные данные звука.");
+            }
+            if x.dur.map_or(false, |d| !d.is_finite() || d <= 0.0) {
+                return Err("Длина звука должна быть больше нуля.");
+            }
+            if x.volume.map_or(false, |v| !v.is_finite() || !(0.0..=2.0).contains(&v)) {
+                return Err("Громкость — от 0 до 200%.");
+            }
         }
         if !matches!(self.format.as_str(), "" | "16:9" | "9:16" | "1:1") {
             return Err("Неизвестный формат кадра.");
@@ -400,6 +478,183 @@ pub async fn join_pieces(parts: &[PathBuf], out: &Path) -> Result<(), String> {
     r
 }
 
+/// Дорожки голоса: по одной на каждый выбранный голос (реплики разных голосов могут звучать вместе).
+async fn voice_tracks(lines: &[VoiceLine], total: f64, dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut by_voice: Vec<(String, Vec<(u64, String)>)> = Vec::new();
+    for l in lines.iter().filter(|l| l.at < total) {
+        let at = (l.at * 1000.0) as u64;
+        match by_voice.iter_mut().find(|(v, _)| *v == l.voice) {
+            Some((_, list)) => list.push((at, l.text.clone())),
+            None => by_voice.push((l.voice.clone(), vec![(at, l.text.clone())])),
+        }
+    }
+    let mut out = Vec::new();
+    for (voice, list) in by_voice {
+        out.push(super::dub::make_lines(&list, &voice, dir, &format!("voice-{voice}.wav")).await?);
+    }
+    Ok(out)
+}
+
+/// Аргументы ffmpeg для сведения: вход 0 — склеенный ролик, потом голоса, потом звуки.
+/// Картинка копируется, звук собирается заново и длится ровно как ролик.
+pub fn mix_args(video: &Path, voices: &[PathBuf], sounds: &[(PathBuf, Sound)], total: f64, duck: bool) -> Vec<String> {
+    let mut a: Vec<String> = vec!["-i".into(), video.to_string_lossy().into()];
+    for v in voices {
+        a.extend(["-i".into(), v.to_string_lossy().into()]);
+    }
+    for (path, x) in sounds {
+        if x.repeat {
+            a.extend(["-stream_loop".into(), "-1".into()]);
+        }
+        a.extend(["-i".into(), path.to_string_lossy().into()]);
+    }
+    let st = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo";
+    let mut g: Vec<String> = vec![format!("[0:a]{st}[base]")];
+    // Голоса — одна дорожка [vo].
+    let nv = voices.len();
+    for i in 0..nv {
+        g.push(format!("[{}:a]{st}[v{i}]", i + 1));
+    }
+    if nv > 0 {
+        let ins: String = (0..nv).map(|i| format!("[v{i}]")).collect();
+        g.push(format!("{ins}amix=inputs={nv}:duration=longest:normalize=0,volume=1.6,asplit=2[vo][k0]"));
+        // Ключ приглушения длится до конца ролика, иначе звук оборвётся на последней реплике.
+        g.push("[k0]apad[key]".into());
+    }
+    // Звуки: вырезать нужную часть, громкость, сдвиг на своё место.
+    let mut bed = vec!["[base]".to_string()];
+    for (k, (_, x)) in sounds.iter().enumerate() {
+        let input = 1 + nv + k;
+        let left = (total - x.at).max(0.0);
+        let dur = match (x.dur, x.repeat) {
+            (Some(d), _) => d.min(left),
+            (None, _) => left,
+        };
+        let ms = (x.at * 1000.0).round() as u64;
+        g.push(format!(
+            "[{input}:a]atrim=start={:.3}:duration={dur:.3},asetpts=PTS-STARTPTS,{st},volume={:.2},afade=t=out:st={:.3}:d=0.4,adelay={ms}|{ms}[s{k}]",
+            x.from,
+            x.volume.unwrap_or(1.0),
+            (dur - 0.4).max(0.0)
+        ));
+        bed.push(format!("[s{k}]"));
+    }
+    let bed_out = if bed.len() > 1 {
+        g.push(format!("{}amix=inputs={}:duration=first:normalize=0[bed]", bed.concat(), bed.len()));
+        "[bed]"
+    } else {
+        "[base]"
+    };
+    if nv > 0 {
+        let under = if duck {
+            g.push(format!("{bed_out}[key]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=500:makeup=1[under]"));
+            "[under]"
+        } else {
+            g.push("[key]anullsink".into());
+            bed_out
+        };
+        g.push(format!("{under}[vo]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[a]"));
+    } else {
+        g.push(format!("{bed_out}alimiter=limit=0.95[a]"));
+    }
+    a.extend(["-filter_complex".into(), g.join(";")]);
+    for x in ["-map", "0:v:0", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"] {
+        a.push(x.into());
+    }
+    a.extend(["-t".into(), format!("{total:.3}")]);
+    a
+}
+
+// ---------- свои звуки ----------
+
+fn valid_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 32 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+struct Upload {
+    dir: Dir,
+    created: Instant,
+}
+
+fn uploads() -> &'static Mutex<HashMap<String, Upload>> {
+    static U: OnceLock<Mutex<HashMap<String, Upload>>> = OnceLock::new();
+    U.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn upload_path(id: &str) -> Option<PathBuf> {
+    let map = uploads().lock().unwrap();
+    map.get(id).map(|u| u.dir.0.join("sound")).filter(|p| p.exists())
+}
+
+// POST /montage/upload — тело запроса: сам файл (звук или видео со звуком).
+pub async fn upload_handler(headers: HeaderMap, body: axum::body::Body) -> Response {
+    if !premium(&headers) {
+        return bad(StatusCode::FORBIDDEN, "Монтаж доступен в Премиуме.");
+    }
+    let id = nanoid::nanoid!(12);
+    let dir = std::env::temp_dir().join(format!("aiyru-u{id}"));
+    if tokio::fs::create_dir_all(&dir).await.is_err() {
+        return bad(StatusCode::INTERNAL_SERVER_ERROR, "Не удалось сохранить файл.");
+    }
+    let guard = Dir(dir.clone());
+    let path = dir.join("sound");
+    let Ok(mut file) = tokio::fs::File::create(&path).await else {
+        return bad(StatusCode::INTERNAL_SERVER_ERROR, "Не удалось сохранить файл.");
+    };
+    let mut stream = body.into_data_stream();
+    let mut got = 0usize;
+    while let Some(chunk) = stream.next().await {
+        let Ok(chunk) = chunk else { return bad(StatusCode::BAD_REQUEST, "Файл не загрузился до конца.") };
+        got += chunk.len();
+        if got > MAX_UPLOAD {
+            return bad(StatusCode::PAYLOAD_TOO_LARGE, "Файл больше 60 МБ.");
+        }
+        if tokio::io::AsyncWriteExt::write_all(&mut file, &chunk).await.is_err() {
+            return bad(StatusCode::INTERNAL_SERVER_ERROR, "Не удалось сохранить файл.");
+        }
+    }
+    drop(file);
+    let (duration, audio) = match probe(&path.to_string_lossy()).await {
+        Ok(x) => x,
+        Err(_) => return bad(StatusCode::BAD_REQUEST, "Это не звук и не видео."),
+    };
+    if !audio {
+        return bad(StatusCode::BAD_REQUEST, "В файле нет звука.");
+    }
+    purge_expired();
+    uploads().lock().unwrap().insert(id.clone(), Upload { dir: guard, created: Instant::now() });
+    Json(json!({ "id": id, "duration": duration })).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct SayRequest {
+    text: String,
+    voice: String,
+}
+
+// POST /montage/say — одна реплика, чтобы послушать голос до сборки.
+pub async fn say_handler(headers: HeaderMap, Json(req): Json<SayRequest>) -> Response {
+    if !premium(&headers) {
+        return bad(StatusCode::FORBIDDEN, "Монтаж доступен в Премиуме.");
+    }
+    let text: String = req.text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() || text.chars().count() > MAX_LINE || !super::dub::known(&req.voice) {
+        return bad(StatusCode::BAD_REQUEST, "Нужен текст до 600 знаков и голос.");
+    }
+    let dir = std::env::temp_dir().join(format!("aiyru-s{}", nanoid::nanoid!(10)));
+    if tokio::fs::create_dir_all(&dir).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let _guard = Dir(dir.clone());
+    match super::dub::make_lines(&[(0, text)], &req.voice, &dir, "say.wav").await {
+        Ok(p) => match tokio::fs::read(&p).await {
+            Ok(bytes) => ([(header::CONTENT_TYPE, "audio/wav")], bytes).into_response(),
+            Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        },
+        Err(e) => bad(StatusCode::SERVICE_UNAVAILABLE, &format!("Не удалось озвучить: {e}.")),
+    }
+}
+
 // ---------- задания ----------
 
 struct Dir(PathBuf);
@@ -415,6 +670,8 @@ enum Stage {
     Preparing,
     Rendering,
     Joining,
+    Voicing,
+    Mixing,
     Ready,
     Failed,
 }
@@ -456,6 +713,12 @@ pub fn purge_expired() {
         ids.iter().filter_map(|id| map.remove(id)).collect()
     };
     drop(removed);
+    let old: Vec<Upload> = {
+        let mut map = uploads().lock().unwrap();
+        let ids: Vec<String> = map.iter().filter(|(_, u)| u.created.elapsed() > UPLOAD_TTL).map(|(id, _)| id.clone()).collect();
+        ids.iter().filter_map(|id| map.remove(id)).collect()
+    };
+    drop(old);
 }
 
 fn update(id: &str, f: impl FnOnce(&mut Job)) {
@@ -547,12 +810,41 @@ async fn run_job(state: Arc<AppState>, id: String, project: Project, dir: PathBu
     update(&id, |j| j.stage = Stage::Joining);
     let out = jobs().lock().unwrap().get(&id).map(|j| j.out.clone());
     let Some(out) = out else { return };
-    if let Err(e) = join_pieces(&parts, &out).await {
+    let layered = !project.voices.is_empty() || !project.sounds.is_empty();
+    let joined = if layered { dir.join("joined.mp4") } else { out.clone() };
+    if let Err(e) = join_pieces(&parts, &joined).await {
         tracing::warn!("montage[{id}]: склейка: {e}");
         return fail(&id, "Не удалось склеить фрагменты.".into());
     }
     for p in &parts {
         let _ = tokio::fs::remove_file(p).await;
+    }
+
+    // 4. Озвучка и свои звуки поверх.
+    if layered {
+        update(&id, |j| j.stage = Stage::Voicing);
+        let voices = match voice_tracks(&project.voices, total, &dir).await {
+            Ok(v) => v,
+            Err(e) => return fail(&id, format!("Не удалось озвучить текст: {e}.")),
+        };
+        let mut sounds = Vec::new();
+        for (i, x) in project.sounds.iter().enumerate() {
+            let Some(path) = upload_path(&x.file) else {
+                return fail(&id, format!("Звук {} больше не хранится на сервере: загрузите его снова.", i + 1));
+            };
+            if x.at < total {
+                sounds.push((path, x.clone()));
+            }
+        }
+        update(&id, |j| j.stage = Stage::Mixing);
+        progress.store(0, Ordering::Relaxed);
+        let mut cmd = ffmpeg_cmd();
+        cmd.args(mix_args(&joined, &voices, &sounds, total, project.duck.unwrap_or(true))).arg(&out);
+        if let Err(e) = run_ffmpeg(cmd, &progress, 0).await {
+            tracing::warn!("montage[{id}]: сведение звука: {e}");
+            return fail(&id, "Не удалось наложить голос и звуки.".into());
+        }
+        let _ = tokio::fs::remove_file(&joined).await;
     }
     tracing::info!("montage[{id}]: готово, {:.1} с", total);
     update(&id, |j| {
@@ -630,6 +922,8 @@ pub async fn status_handler(Query(q): Query<IdQuery>) -> Response {
         Stage::Preparing => "preparing",
         Stage::Rendering => "rendering",
         Stage::Joining => "joining",
+        Stage::Voicing => "voicing",
+        Stage::Mixing => "mixing",
         Stage::Ready => "ready",
         Stage::Failed => "failed",
     };
@@ -796,7 +1090,7 @@ mod tests {
         Clip { link: "https://youtu.be/x".into(), start, end, volume: None }
     }
     fn project(clips: Vec<Clip>) -> Project {
-        Project { clips, format: String::new(), fit: String::new(), quality: String::new(), filename: None }
+        Project { clips, voices: vec![], sounds: vec![], duck: None, format: String::new(), fit: String::new(), quality: String::new(), filename: None }
     }
 
     #[test]
@@ -921,6 +1215,63 @@ mod tests {
         let out = dir.join("c.mp4");
         render_piece(&Piece { media, start: 10.0, dur: 3.0, has_audio: a, volume: 1.0 }, "blur", (720, 1280), &out, &AtomicU64::new(0), 0).await.unwrap();
         assert!(std::fs::metadata(&out).unwrap().len() > 10_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mix_graph() {
+        let x = Sound { file: "a".into(), at: 2.0, from: 1.0, dur: None, volume: Some(0.3), repeat: true };
+        let a = mix_args(Path::new("j.mp4"), &[PathBuf::from("v.wav")], &[(PathBuf::from("m.mp3"), x)], 10.0, true);
+        let g = &a[a.iter().position(|s| s == "-filter_complex").unwrap() + 1];
+        assert!(g.contains("[2:a]atrim=start=1.000:duration=8.000"), "{g}");
+        assert!(g.contains("adelay=2000|2000"));
+        assert!(g.contains("sidechaincompress"));
+        assert!(a.windows(2).any(|w| w[0] == "-stream_loop"));
+        let plain = mix_args(Path::new("j.mp4"), &[PathBuf::from("v.wav")], &[], 10.0, false);
+        let g = &plain[plain.iter().position(|s| s == "-filter_complex").unwrap() + 1];
+        assert!(!g.contains("sidechain") && g.contains("[base][vo]amix"), "{g}");
+    }
+
+    /// Голос (если Piper установлен) и музыка поверх ролика.
+    #[tokio::test]
+    async fn mixes_voice_and_music() {
+        if !crate::routes::merge::ffmpeg_available().await {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("aiyru-test-{}", nanoid::nanoid!(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let video = dir.join("joined.mp4");
+        let music = dir.join("music.m4a");
+        let mk = |args: &[&str], out: &Path| {
+            std::process::Command::new(ffmpeg_path()).args(["-loglevel", "error", "-y"]).args(args).arg(out).status().unwrap().success()
+        };
+        assert!(mk(&["-f", "lavfi", "-i", "testsrc=duration=8:size=320x180:rate=30", "-f", "lavfi", "-i", "sine=duration=8:frequency=300",
+                    "-c:v", "libx264", "-c:a", "aac", "-shortest"], &video));
+        assert!(mk(&["-f", "lavfi", "-i", "sine=duration=3:frequency=800", "-c:a", "aac"], &music));
+        let lines = [
+            VoiceLine { at: 0.5, text: "Сәлеметсіз бе! Бұл монтаж.".into(), voice: "kk_f".into() },
+            VoiceLine { at: 4.0, text: "А это русский голос.".into(), voice: "ru_m".into() },
+            VoiceLine { at: 30.0, text: "после конца".into(), voice: "ru_m".into() },
+        ];
+        let piper = super::super::dub::available().len() == 4;
+        let voices = if piper { voice_tracks(&lines, 8.0, &dir).await.unwrap() } else { Vec::new() };
+        assert_eq!(voices.len(), if piper { 2 } else { 0 });
+        let x = Sound { file: "a".into(), at: 1.0, from: 0.0, dur: None, volume: Some(0.5), repeat: true };
+        let out = dir.join("out.mp4");
+        let mut cmd = ffmpeg_cmd();
+        cmd.args(mix_args(&video, &voices, &[(music, x)], 8.0, true)).arg(&out);
+        run_ffmpeg(cmd, &AtomicU64::new(0), 0).await.unwrap();
+        let info = std::process::Command::new(ffmpeg_path()).arg("-hide_banner").arg("-i").arg(&out).output().unwrap();
+        let d = parse_duration(&String::from_utf8_lossy(&info.stderr)).unwrap();
+        assert!((d - 8.0).abs() < 0.2, "{d}");
+        // Звук идёт до самого конца, а не обрывается вместе с последней репликой.
+        let tail = std::process::Command::new(ffmpeg_path()).args(["-hide_banner", "-ss", "7.2", "-i"]).arg(&out)
+            .args(["-vn", "-af", "volumedetect", "-f", "null", "-"]).output().unwrap();
+        assert!(String::from_utf8_lossy(&tail.stderr).contains("mean_volume"));
+        if std::env::var("AIYRU_KEEP_TEST").is_ok() {
+            eprintln!("KEEP {}", out.display());
+            return;
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
