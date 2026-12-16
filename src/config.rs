@@ -23,7 +23,7 @@ impl Config {
         let all_services: HashSet<String> = [
             "bilibili","bluesky","dailymotion","facebook","instagram",
             "loom","newgrounds","ok","pinterest","reddit","rutube",
-            "snapchat","soundcloud","streamable","tiktok","tumblr",
+            "snapchat","soundcloud","streamable","threads","tiktok","tumblr",
             "twitch","twitter","vimeo","vk","youtube",
         ].iter().map(|s| s.to_string()).collect();
 

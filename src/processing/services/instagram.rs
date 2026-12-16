@@ -216,6 +216,12 @@ fn first_image(item: &Value) -> Option<String> {
 
 /// Файлы поста в «новом» формате (мобильное API и GraphQL).
 fn files_from_new(item: &Value, code: &str) -> Vec<(String, String, String)> {
+    media_files(item, &format!("instagram_{}", code))
+}
+
+/// Файлы поста Meta (Instagram и Threads устроены одинаково): видео, фото или карусель.
+/// Имена файлов: name.mp4 / name.jpg, а в карусели name_1, name_2...
+pub(super) fn media_files(item: &Value, name: &str) -> Vec<(String, String, String)> {
     let one = |it: &Value, name: String| -> Option<(String, String, String)> {
         if let Some(v) = best_video(&it["video_versions"]) {
             Some(("video".into(), v, format!("{}.mp4", name)))
@@ -227,9 +233,9 @@ fn files_from_new(item: &Value, code: &str) -> Vec<(String, String, String)> {
         Some(list) if !list.is_empty() => list
             .iter()
             .enumerate()
-            .filter_map(|(i, it)| one(it, format!("instagram_{}_{}", code, i + 1)))
+            .filter_map(|(i, it)| one(it, format!("{}_{}", name, i + 1)))
             .collect(),
-        _ => one(item, format!("instagram_{}", code)).into_iter().collect(),
+        _ => one(item, name.to_string()).into_iter().collect(),
     }
 }
 

@@ -163,7 +163,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !document.
 const SERVICE_COLORS = { youtube: '#FF0033', tiktok: '#25F4EE', instagram: '#E1306C', vk: '#0077FF', twitter: '#9CA3AF', facebook: '#1877F2',
     reddit: '#FF4500', soundcloud: '#FF5500', twitch: '#9146FF', vimeo: '#1AB7EA', rutube: '#00A1E7', pinterest: '#E60023', ok: '#EE8208',
     bilibili: '#00A1D6', dailymotion: '#0D6EFD', snapchat: '#FFFC00', bluesky: '#1185FE', tumblr: '#6A8CB4', loom: '#625DF5',
-    streamable: '#0F90FA', newgrounds: '#FDA238' };
+    streamable: '#0F90FA', newgrounds: '#FDA238', threads: '#E5E5E5' };
 // «Работает с»: первые шесть сервисов и «+N», которое открывает полный список.
 (function buildServices() {
     const items = [...document.querySelectorAll('ul.services li.ok')];
@@ -927,7 +927,7 @@ const HOSTS = [[/(^|\.)(youtube\.com|youtu\.be)$/, 'youtube'], [/(^|\.)tiktok\.c
     [/(^|\.)(reddit\.com|redd\.it)$/, 'reddit'], [/(^|\.)soundcloud\.com$/, 'soundcloud'], [/(^|\.)twitch\.tv$/, 'twitch'], [/(^|\.)vimeo\.com$/, 'vimeo'],
     [/(^|\.)rutube\.ru$/, 'rutube'], [/(^|\.)(pinterest\.[a-z.]+|pin\.it)$/, 'pinterest'], [/(^|\.)ok\.ru$/, 'ok'], [/(^|\.)(bilibili\.com|b23\.tv)$/, 'bilibili'],
     [/(^|\.)(dailymotion\.com|dai\.ly)$/, 'dailymotion'], [/(^|\.)snapchat\.com$/, 'snapchat'], [/(^|\.)bsky\.app$/, 'bluesky'], [/(^|\.)tumblr\.com$/, 'tumblr'],
-    [/(^|\.)loom\.com$/, 'loom'], [/(^|\.)streamable\.com$/, 'streamable'], [/(^|\.)newgrounds\.com$/, 'newgrounds']];
+    [/(^|\.)loom\.com$/, 'loom'], [/(^|\.)streamable\.com$/, 'streamable'], [/(^|\.)newgrounds\.com$/, 'newgrounds'], [/(^|\.)threads\.(com|net)$/, 'threads']];
 function serviceOf(link) {
     let host;
     try { host = new URL(link).hostname.toLowerCase(); } catch (_) { return null; }

@@ -2,7 +2,7 @@
 //! папке assets/ и встраиваются в программу при сборке.
 
 /// Сервисы, для которых уже есть рабочий код скачивания.
-const WORKING_SERVICES: &[&str] = &["bilibili", "bluesky", "dailymotion", "facebook", "instagram", "loom", "newgrounds", "ok", "pinterest", "reddit", "rutube", "snapchat", "soundcloud", "streamable", "tiktok", "tumblr", "twitch", "twitter", "vimeo", "vk", "youtube"];
+const WORKING_SERVICES: &[&str] = &["bilibili", "bluesky", "dailymotion", "facebook", "instagram", "loom", "newgrounds", "ok", "pinterest", "reddit", "rutube", "snapchat", "soundcloud", "streamable", "threads", "tiktok", "tumblr", "twitch", "twitter", "vimeo", "vk", "youtube"];
 
 const PAGE: &str = include_str!("../assets/page.html");
 const I18N_JS: &str = include_str!("../assets/i18n.js");
@@ -29,7 +29,7 @@ fn display_name(id: &str) -> String {
         "facebook" => "Facebook", "instagram" => "Instagram", "loom" => "Loom",
         "newgrounds" => "Newgrounds", "ok" => "Одноклассники", "pinterest" => "Pinterest",
         "reddit" => "Reddit", "rutube" => "Rutube", "snapchat" => "Snapchat",
-        "soundcloud" => "SoundCloud", "streamable" => "Streamable", "tiktok" => "TikTok",
+        "soundcloud" => "SoundCloud", "streamable" => "Streamable", "threads" => "Threads", "tiktok" => "TikTok",
         "tumblr" => "Tumblr", "twitch" => "Twitch", "twitter" => "X (Twitter)",
         "vimeo" => "Vimeo", "vk" => "VK", "youtube" => "YouTube",
         other => return escape_html(other),
