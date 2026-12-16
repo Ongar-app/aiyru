@@ -618,6 +618,7 @@ function subsPanel(data) {
         '<button type="button" class="btn btn-plain" id="sub-play">▶ ' + esc(t('subPlay')) + '</button>' +
         (PLAN && PLAN.ai ? '<button type="button" class="btn btn-plain" id="sub-ai">✨ ' + esc(t('aiBtn')) + (prem ? '' : ' 👑') + '</button>' : '') +
         '</div><p class="meta" id="sub-msg"></p><div class="msg info" id="sub-ai-out" hidden></div></div>');
+    $('subs-box').tracks = tracks; // для «Вшить в видео» в app.js
     const drawTr = () => {
         const tr = tracks[Number($('sub-track').value)];
         $('sub-tl').disabled = !tr || !tr.translatable;

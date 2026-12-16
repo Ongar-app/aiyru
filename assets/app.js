@@ -271,6 +271,7 @@ function drawPlan() {
     });
     drawPremiumPage();
     drawEditBox();
+    drawFx();
 }
 function drawPremiumPage() {
     const box = $('premium-page');
@@ -350,6 +351,76 @@ function drawEditBox() {
     if (lastRender && !batch && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode, false);
 }));
 
+// ---------- «Сделать из видео»: GIF, стикеры, 9:16, вшитые субтитры (Премиум) ----------
+// Субтитры, которые надо вшить в картинку: { url, tlang, idx } или null.
+let burn = null;
+const FX_EXT = { gif: 'gif', sticker_tg: 'webm', sticker_wa: 'webp' };
+function currentFx() {
+    const kind = ($('form').querySelector('input[name=fx]:checked') || {}).value || '';
+    const mode = $('form').querySelector('input[name=mode]:checked').value;
+    let note = '';
+    if (!kind && !burn) note = '';
+    else if (PLAN && !PLAN.premium) note = t('fxPremium');
+    else if (mode === 'audio') note = t('fxAudio');
+    else if (burn && FX_EXT[kind] && kind !== 'gif') note = t('fxNoSubs');
+    $('fx-note').textContent = note;
+    if (note || (!kind && !burn)) return null;
+    return { kind: kind || null, subs: burn ? { url: burn.url, tlang: burn.tlang || null } : null };
+}
+function fxName(name, fx) {
+    const base = name.replace(/\.[^.]+$/, '');
+    if (FX_EXT[fx.kind]) return base + (fx.kind.startsWith('sticker') ? '.sticker.' : '.') + FX_EXT[fx.kind];
+    return base + (fx.kind ? '.9x16' : '') + (fx.subs ? '.' + (fx.subs.tlang || 'subs') : '') + '.mp4';
+}
+function fxLabel(fx) {
+    if (fx.kind === 'gif') return t('dlGif');
+    if (fx.kind && fx.kind.startsWith('sticker')) return t('dlSticker');
+    if (fx.kind) return t('dlVertical');
+    return t('dlSubs');
+}
+function drawFx() {
+    $('fx-crown').hidden = isPremium();
+    $('fx-box').classList.toggle('on', !!currentFx());
+}
+// Перерисовать кнопки результата под новый выбор, если сейчас ничего не качается.
+function redrawResult() {
+    if (lastRender && !batch && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode, false);
+}
+$('form').querySelectorAll('input[name=fx]').forEach(r => r.addEventListener('change', () => {
+    drawFx();
+    redrawResult();
+}));
+// Галочка «Вшить в видео» в панели субтитров YouTube.
+function wireBurn() {
+    const box = $('subs-box');
+    if (!box || !FFMPEG || !box.tracks) return;
+    box.querySelector('.options').insertAdjacentHTML('beforeend', '<label class="sub-burn"><input type="checkbox" id="sub-burn"> 🔥 ' +
+        esc(t('subBurn')) + (isPremium() ? '' : ' 👑') + '</label>');
+    if (burn && box.tracks[burn.idx] && box.tracks[burn.idx].url === burn.url) {
+        $('sub-track').value = String(burn.idx);
+        $('sub-track').onchange && $('sub-track').onchange();
+        $('sub-tl').value = burn.tlang || '';
+        $('sub-burn').checked = true;
+    } else {
+        burn = null;
+    }
+    const update = () => {
+        if ($('sub-burn').checked && !isPremium()) {
+            $('sub-burn').checked = false;
+            $('sub-msg').textContent = t('fxPremium');
+            return;
+        }
+        const idx = Number($('sub-track').value);
+        burn = $('sub-burn').checked ? { idx, url: box.tracks[idx].url, tlang: $('sub-tl').value } : null;
+        drawFx();
+        redrawResult();
+        if (burn && $('sub-msg')) $('sub-msg').textContent = t('subBurnOn');
+    };
+    ['sub-burn', 'sub-track', 'sub-tl'].forEach(id => $(id).addEventListener('change', () => {
+        if (id === 'sub-burn' || $('sub-burn').checked) update();
+    }));
+}
+
 // ---------- оферта: без согласия скачать нельзя ----------
 function offerAccepted() { return localStorage.getItem('aiyru.offer') === OFFER_VERSION; }
 let pendingSubmit = false;
@@ -410,6 +481,12 @@ function jobButton(job, filename, label) {
         // В mp3 или m4a остаётся только звук.
         if (edit.format && edit.format !== 'compress') label = t('dlAudio');
     }
+    const fx = job.audio && !job.video ? null : currentFx();
+    if (fx && !(edit && edit.format && edit.format !== 'compress')) {
+        job.effect = fx;
+        filename = fxName(filename, fx);
+        label = fxLabel(fx);
+    }
     job.filename = filename;
     jobs.push(job);
     return '<button type="button" class="dl job" data-job="' + (jobs.length - 1) + '">' + esc(label) + '</button>' +
@@ -467,7 +544,7 @@ async function runJob(jb) {
         } else if (st.stage === 'converting') {
             bar.style.width = '100%';
             bar.classList.add('busy');
-            text.textContent = t('pConvert', fmtClock(st.converted || 0));
+            text.textContent = t(jobs[jb.dataset.job].effect ? 'pFx' : 'pConvert', fmtClock(st.converted || 0));
         } else if (st.stage === 'ready') {
             bar.style.width = '100%';
             bar.classList.remove('busy');
@@ -489,7 +566,7 @@ async function runJob(jb) {
 // Слишком большой файл не держим в памяти: он просто скачивается, как раньше.
 const BLOB_MAX = 1536 * 1048576;
 async function takeFile(id, filename, st, bar, text) {
-    const kind = st.audio ? 'audio' : 'video';
+    const kind = st.audio ? 'audio' : /\.(gif|webp)$/i.test(filename) ? 'photo' : 'video';
     if (!window.ReadableStream || (st.size && st.size > BLOB_MAX)) {
         text.textContent = t('pDone');
         window.location.href = '/merge/file?id=' + id;
@@ -572,7 +649,7 @@ function isPhoto(filename) {
 function render(data, mode, fresh = true) {
     if (data && data.status === 'playlist') { renderPlaylist(data, mode); return; }
     renderResult(data, mode, fresh);
-    if (data && data.subtitles && data.status !== 'error') subsPanel(data);
+    if (data && data.subtitles && data.status !== 'error') { subsPanel(data); wireBurn(); }
     // Видео из плейлиста: можно скачать весь плейлист (Премиум).
     if (data && data.inPlaylist && data.status !== 'error') {
         result.insertAdjacentHTML('beforeend', '<div class="row lib-actions"><button type="button" class="btn btn-plain" id="bt-open">📃 ' +
@@ -648,7 +725,7 @@ function renderResult(data, mode, fresh) {
 
     const ready = esc(t('ready')) + '<br>';
     // Выбрана обрезка или конвертация: файл идёт через сервер и ffmpeg.
-    if (FFMPEG && currentEdit() && !isPhoto(filename)) {
+    if (FFMPEG && (currentEdit() || currentFx()) && !isPhoto(filename)) {
         const audio = mode === 'audio' || /\.mp3$/i.test(filename);
         const name = audio && !/\.mp3$/i.test(filename) ? audioName(filename) : filename;
         show('ok', ready + jobButton(audio ? { audio: urls[0] } : { video: urls[0], whole: mode !== 'mute' }, name,

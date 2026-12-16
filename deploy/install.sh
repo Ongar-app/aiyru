@@ -34,10 +34,10 @@ if [ -z "$DOMAIN" ]; then
 fi
 echo "Адрес сайта: https://$DOMAIN"
 
-step "1/7 Пакеты системы (сборка, OpenSSL, git, ffmpeg)"
+step "1/7 Пакеты системы (сборка, OpenSSL, git, ffmpeg, шрифт для субтитров)"
 sudo apt-get update -y
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-  build-essential pkg-config libssl-dev git curl ffmpeg \
+  build-essential pkg-config libssl-dev git curl ffmpeg fonts-dejavu-core \
   debian-keyring debian-archive-keyring apt-transport-https gnupg
 
 step "2/7 Caddy (https-сертификат выдаётся сам)"
