@@ -319,6 +319,7 @@
         .stage > .portal { left: 50%; top: 50%; transform: translate(-50%, -50%); transition: opacity .6s; }
         .stage:has(#result:not(:empty)) > .portal, .stage:has(#player:not([hidden])) > .portal { opacity: .3; }
         .stage-in { position: relative; }
+        #result { scroll-margin-top: 84px; }
         #result:not(:empty) { background: var(--card); padding: 20px; border-radius: 26px; border: 1px solid var(--line); box-shadow: var(--shadow); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
         .msg { padding: 12px 14px; border-radius: 14px; }
         .msg.error { background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err-ink); border: 1px solid color-mix(in srgb, var(--err) 30%, transparent); }

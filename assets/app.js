@@ -972,12 +972,29 @@ $('paste').addEventListener('click', async () => {
         if (!link) { show('info', esc(t('pasteEmpty'))); return; }
         urlInput.value = link;
         syncUrl();
+        autoStart();
     } catch (_) {
         // Браузер не дал прочитать буфер: пусть человек вставит сам.
         urlInput.focus();
         show('info', esc(t('pasteManual')));
     }
 });
+// Вставили ссылку — сразу ищем видео: на шаг меньше. В первый раз сначала откроются условия.
+function autoStart() {
+    if (btn.disabled || !linksFrom(urlInput.value).length) return;
+    form.requestSubmit();
+}
+urlInput.addEventListener('paste', () => setTimeout(() => { syncUrl(); autoStart(); }, 0));
+// Режим и качество запоминаются: в следующий раз не надо выбирать снова.
+(function rememberChoice() {
+    const mode = localStorage.getItem('aiyru.mode');
+    const r = mode && form.querySelector('input[name=mode][value="' + mode + '"]');
+    if (r) r.checked = true;
+    const q = localStorage.getItem('aiyru.quality');
+    if (q && $('quality').querySelector('option[value="' + q + '"]')) $('quality').value = q;
+    form.querySelectorAll('input[name=mode]').forEach(x => x.addEventListener('change', () => localStorage.setItem('aiyru.mode', x.value)));
+    $('quality').addEventListener('change', () => localStorage.setItem('aiyru.quality', $('quality').value));
+})();
 // Пример для пробы: «Большой кролик» студии Blender, распространяется свободно (CC BY).
 $('try-btn').addEventListener('click', () => {
     urlInput.value = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ';
@@ -992,6 +1009,8 @@ $('try-btn').addEventListener('click', () => {
     urlInput.value = link;
     q.delete('url'); q.delete('text'); q.delete('title');
     history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+    // «Поделиться → Aiyru»: сразу ищем видео, когда страница готова.
+    setTimeout(() => { syncUrl(); autoStart(); }, 300);
 })();
 urlClear.addEventListener('click', () => {
     urlInput.value = '';
@@ -1035,6 +1054,8 @@ form.addEventListener('submit', async (e) => {
         try { data = await res.json(); } catch (_) {}
         lastLink = url;
         render(data, mode);
+        // На телефоне результат ниже поля: показываем его, чтобы не искать.
+        if (matchMedia('(max-width: 860px)').matches) result.scrollIntoView({ behavior: 'smooth', block: 'start' });
         if (data && data.status && data.status !== 'error') {
             Lib.addHistory({ link: url, name: data.filename || (data.output && data.output.filename) || data.title || '' });
         }
