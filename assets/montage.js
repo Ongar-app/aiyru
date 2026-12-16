@@ -52,6 +52,14 @@ ru: {
     snAdd: '＋ Добавить звук или музыку', snUp: 'Загружаю {0}%…', snVol: 'Громкость', snLoop: 'Повторять до конца ролика',
     snFrom: 'С секунды файла', snDur: 'Длина', snDurPh: 'весь файл', snGone: 'Файл устарел на сервере: загрузите его снова.',
     duck: 'Приглушать звук видео и музыку, пока звучит голос',
+    txTitle: '🔤 Надписи на экране',
+    txHint: 'Заголовок, имя или подпись поверх видео. Можно нажать на дорожку надписей на шкале.',
+    txAdd: '＋ Добавить надпись', txPh: 'Текст надписи (Enter — новая строка)', txDur: 'Сколько секунд',
+    pTop: 'сверху', pCenter: 'по центру', pBottom: 'снизу', sS: 'мелко', sM: 'средне', sL: 'крупно', stBox: 'на плашке', stOutline: 'с обводкой',
+    lgTitle: '🖼 Логотип', lgHint: 'Картинка PNG или JPG в углу на всё видео.', lgAdd: '＋ Загрузить логотип', lgSize: 'Размер', lgOp: 'Прозрачность',
+    cTL: '↖ слева сверху', cTR: '↗ справа сверху', cBL: '↙ слева снизу', cBR: '↘ справа снизу',
+    trans: 'Плавные переходы между фрагментами (затемнение)',
+    lgGone: 'Логотип устарел на сервере: загрузите его снова.',
     voicing: 'Озвучиваю текст…', mixing: 'Накладываю голос и звуки: {0}%',
 },
 kk: {
@@ -103,6 +111,14 @@ kk: {
     snAdd: '＋ Дыбыс не музыка қосу', snUp: 'Жүктелуде {0}%…', snVol: 'Дыбыс деңгейі', snLoop: 'Ролик соңына дейін қайталау',
     snFrom: 'Файлдың секундынан', snDur: 'Ұзақтығы', snDurPh: 'толық файл', snGone: 'Файл серверде ескірді: қайта жүктеңіз.',
     duck: 'Дауыс естілгенде бейне дыбысы мен музыканы бәсеңдету',
+    txTitle: '🔤 Экрандағы жазулар',
+    txHint: 'Бейне үстіндегі тақырып, есім не жазу. Шкаладағы жазулар жолағын басуға болады.',
+    txAdd: '＋ Жазу қосу', txPh: 'Жазу мәтіні (Enter — жаңа жол)', txDur: 'Неше секунд',
+    pTop: 'жоғарыда', pCenter: 'ортада', pBottom: 'төменде', sS: 'ұсақ', sM: 'орташа', sL: 'ірі', stBox: 'тақтада', stOutline: 'жиекпен',
+    lgTitle: '🖼 Логотип', lgHint: 'Бүкіл бейне бойы бұрышта тұратын PNG не JPG сурет.', lgAdd: '＋ Логотип жүктеу', lgSize: 'Өлшемі', lgOp: 'Мөлдірлігі',
+    cTL: '↖ сол жақ жоғары', cTR: '↗ оң жақ жоғары', cBL: '↙ сол жақ төмен', cBR: '↘ оң жақ төмен',
+    trans: 'Үзінділер арасындағы бірқалыпты ауысу (қараңғылау)',
+    lgGone: 'Логотип серверде ескірді: қайта жүктеңіз.',
     voicing: 'Мәтін дыбысталуда…', mixing: 'Дауыс пен дыбыстар қосылуда: {0}%',
 },
 en: {
@@ -154,6 +170,14 @@ en: {
     snAdd: '＋ Add sound or music', snUp: 'Uploading {0}%…', snVol: 'Volume', snLoop: 'Repeat to the end',
     snFrom: 'From second of the file', snDur: 'Length', snDurPh: 'whole file', snGone: 'The file expired on the server: upload it again.',
     duck: 'Lower video sound and music while the voice speaks',
+    txTitle: '🔤 On-screen text',
+    txHint: 'A title, a name or a caption over the video. You can also tap the text track on the timeline.',
+    txAdd: '＋ Add text', txPh: 'Caption text (Enter for a new line)', txDur: 'Seconds on screen',
+    pTop: 'top', pCenter: 'center', pBottom: 'bottom', sS: 'small', sM: 'medium', sL: 'large', stBox: 'on a box', stOutline: 'outlined',
+    lgTitle: '🖼 Logo', lgHint: 'A PNG or JPG picture in a corner for the whole video.', lgAdd: '＋ Upload a logo', lgSize: 'Size', lgOp: 'Opacity',
+    cTL: '↖ top left', cTR: '↗ top right', cBL: '↙ bottom left', cBR: '↘ bottom right',
+    trans: 'Smooth transitions between pieces (fade)',
+    lgGone: 'The logo expired on the server: upload it again.',
     voicing: 'Voicing the text…', mixing: 'Adding voice and sounds: {0}%',
 },
 };
@@ -174,9 +198,9 @@ const Montage = (() => {
     function load() {
         try {
             const s = JSON.parse(localStorage.getItem(KEY));
-            if (s && Array.isArray(s.clips)) { s.voices = s.voices || []; s.sounds = s.sounds || []; if (s.duck === undefined) s.duck = true; return s; }
+            if (s && Array.isArray(s.clips)) { s.voices = s.voices || []; s.sounds = s.sounds || []; s.texts = s.texts || []; if (s.duck === undefined) s.duck = true; return s; }
         } catch (_) {}
-        return { clips: [], voices: [], sounds: [], duck: true, format: '16:9', fit: 'blur', quality: '720', name: '' };
+        return { clips: [], voices: [], sounds: [], texts: [], logo: null, transition: '', duck: true, format: '16:9', fit: 'blur', quality: '720', name: '' };
     }
     function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (_) {} }
     function uid() { return Math.random().toString(36).slice(2, 10); }
@@ -262,6 +286,9 @@ const Montage = (() => {
         return '<div class="mt-tl">' +
             '<div class="mt-lane"><span class="mt-lbl">🎬</span><div class="mt-row">' + blocks + '</div></div>' +
             '<div class="mt-lane"><span class="mt-lbl">🗣</span><div class="mt-track" data-track="voice" title="' + esc(mt('voHint')) + '">' + marks + '</div></div>' +
+            '<div class="mt-lane"><span class="mt-lbl">🔤</span><div class="mt-track" data-track="text" title="' + esc(mt('txHint')) + '">' +
+                S.texts.map((c, k) => '<span class="mt-mk mt-mk-t" data-tx="' + c.id + '" style="left:' + pct(c.at) + ';width:' + pct(c.dur) + '" title="' +
+                    esc(clock(c.at) + ' · ' + c.text) + '">' + (k + 1) + '</span>').join('') + '</div></div>' +
             '<div class="mt-lane"><span class="mt-lbl">🎵</span><div class="mt-track" data-track="sound" title="' + esc(mt('snHint')) + '">' + bars + '</div></div>' +
             '<div class="mt-total">' + esc(mt('total', clock(sum))) + '</div></div>';
     }
@@ -327,6 +354,39 @@ const Montage = (() => {
             '<label class="btn btn-plain mt-addline"><input type="file" id="mt-file" accept="audio/*,video/*" hidden>' + esc(mt('snAdd')) + '</label>' +
             '<p class="meta" id="mt-up" hidden></p></div>';
     }
+    function textsHtml() {
+        const sum = total();
+        const seg = (attr, val, opts) => '<div class="seg mt-seg mt-mini">' + opts.map(([v, l]) =>
+            '<label><input type="radio" name="' + attr + '-' + Math.random().toString(36).slice(2, 7) + '" data-' + attr + ' value="' + v + '"' + (v === val ? ' checked' : '') + '>' + esc(l) + '</label>').join('') + '</div>';
+        const rows = S.texts.map((c, k) =>
+            '<li class="mt-line" data-tid="' + c.id + '"><b class="mt-n">' + (k + 1) + '</b><div class="mt-lbody">' +
+                '<textarea class="mt-text" rows="2" maxlength="200" placeholder="' + esc(mt('txPh')) + '">' + esc(c.text) + '</textarea>' +
+                '<div class="row mt-lrow"><label class="mt-at">' + esc(mt('voAt')) + ' <input class="mt-time" data-at value="' + esc(clock(c.at)) + '" inputmode="decimal"></label>' +
+                    '<label class="mt-at">' + esc(mt('txDur')) + ' <input class="mt-time" data-tdur value="' + esc(clock(c.dur)) + '" inputmode="decimal"></label>' +
+                    '<button type="button" class="mt-ic" data-tact="del" title="' + esc(mt('del')) + '">✕</button></div>' +
+                '<input type="range" class="mt-pos" data-atr min="0" max="' + Math.max(1, sum).toFixed(1) + '" step="0.1" value="' + c.at + '">' +
+                '<div class="meta mt-where">' + esc(where(c.at)) + '</div>' +
+                '<div class="row mt-lrow">' + seg('tpos', c.pos, [['top', mt('pTop')], ['center', mt('pCenter')], ['bottom', mt('pBottom')]]) +
+                    seg('tsize', c.size, [['s', mt('sS')], ['m', mt('sM')], ['l', mt('sL')]]) +
+                    seg('tstyle', c.style, [['box', mt('stBox')], ['outline', mt('stOutline')]]) + '</div>' +
+            '</div></li>').join('');
+        const lg = S.logo;
+        const corner = lg ? '<select data-lpos>' + [['tl', 'cTL'], ['tr', 'cTR'], ['bl', 'cBL'], ['br', 'cBR']].map(([v, k]) =>
+            '<option value="' + v + '"' + (lg.pos === v ? ' selected' : '') + '>' + esc(mt(k)) + '</option>').join('') + '</select>' : '';
+        return '<div class="mt-sec"><h3>' + esc(mt('txTitle')) + '</h3><p class="meta">' + esc(mt('txHint')) + '</p>' +
+            (rows ? '<ol class="mt-lines">' + rows + '</ol>' : '') +
+            '<button type="button" class="btn btn-plain mt-addline" data-tact="add">' + esc(mt('txAdd')) + '</button></div>' +
+            '<div class="mt-sec"><h3>' + esc(mt('lgTitle')) + '</h3><p class="meta">' + esc(mt('lgHint')) + '</p>' +
+            (lg ? '<div class="mt-line mt-logo">' + (logoUrl ? '<img src="' + esc(logoUrl) + '" alt="">' : '') + '<div class="mt-lbody">' +
+                '<div class="mt-t">' + esc(lg.name) + '</div>' + (lg.gone ? '<p class="meta mt-err">' + esc(mt('lgGone')) + '</p>' : '') +
+                '<div class="row mt-lrow">' + corner + '<button type="button" class="mt-ic" data-lact="del" title="' + esc(mt('del')) + '">✕</button></div>' +
+                '<label class="mt-vol">' + esc(mt('lgSize')) + ' <input type="range" data-lsize min="0.05" max="0.4" step="0.01" value="' + lg.size + '"></label>' +
+                '<label class="mt-vol">' + esc(mt('lgOp')) + ' <input type="range" data-lop min="0.1" max="1" step="0.05" value="' + lg.opacity + '"></label>' +
+              '</div></div>' : '') +
+            '<label class="btn btn-plain mt-addline"><input type="file" id="mt-logo" accept="image/png,image/jpeg,image/webp" hidden>' + esc(mt('lgAdd')) + '</label>' +
+            '<p class="meta" id="mt-lup" hidden></p></div>';
+    }
+    let logoUrl = null;
     const sndUrl = {};
     let addAt = null; // время, выбранное нажатием на дорожку звуков
 
@@ -402,11 +462,12 @@ const Montage = (() => {
                 '<button class="btn btn-main" type="submit"><span>' + esc(mt('add')) + '</span></button></form>' +
             stripHtml() +
             (S.clips.length ? '<ol class="mt-list" id="mt-list">' + S.clips.map(clipHtml).join('') + '</ol>' : '<p class="meta mt-empty">' + esc(mt('empty')) + '</p>') +
-            (S.clips.length ? voicesHtml() + soundsHtml() : '') +
+            (S.clips.length ? voicesHtml() + soundsHtml() + textsHtml() : '') +
             (S.clips.length ? '<div class="mt-opts">' +
                 '<div class="mt-opt"><span class="meta">' + esc(mt('format')) + '</span>' + radios('format', S.format, [['16:9', mt('f169')], ['9:16', mt('f916')], ['1:1', mt('f11')]]) + '</div>' +
                 '<div class="mt-opt"><span class="meta">' + esc(mt('fit')) + '</span>' + radios('fit', S.fit, [['blur', mt('fitBlur')], ['crop', mt('fitCrop')], ['pad', mt('fitPad')]]) + '</div>' +
                 '<div class="mt-opt"><span class="meta">' + esc(mt('quality')) + '</span>' + radios('quality', S.quality, [['720', '720p'], ['1080', '1080p']]) + '</div>' +
+                '<label class="mt-duck"><input type="checkbox" id="mt-trans"' + (S.transition === 'fade' ? ' checked' : '') + '> ' + esc(mt('trans')) + '</label>' +
                 '<label class="mt-opt"><span class="meta">' + esc(mt('name')) + '</span><input id="mt-name" class="mt-time mt-namein" value="' + esc(S.name || '') + '" placeholder="' + esc(mt('namePh')) + '"></label>' +
             '</div>' +
             '<div class="row mt-go"><button type="button" class="btn btn-main" id="mt-render"' + (busy ? ' disabled' : '') + '><span>' + esc(mt('render')) + '</span></button>' +
@@ -459,7 +520,7 @@ const Montage = (() => {
         const strip = document.querySelector('#montage-page .mt-tl');
         if (strip) strip.outerHTML = stripHtml();
         document.querySelectorAll('#montage-page .mt-line').forEach(li => {
-            const it = S.voices.find(v => v.id === li.dataset.vid) || S.sounds.find(x => x.id === li.dataset.sid);
+            const it = itemOf(li);
             if (!it) return;
             const w = li.querySelector('.mt-where');
             if (w) w.textContent = where(it.at);
@@ -565,7 +626,35 @@ const Montage = (() => {
     function itemOf(el) {
         const li = el.closest('.mt-line');
         if (!li) return null;
+        if (li.dataset.tid) return S.texts.find(c => c.id === li.dataset.tid);
         return li.dataset.vid ? S.voices.find(v => v.id === li.dataset.vid) : S.sounds.find(x => x.id === li.dataset.sid);
+    }
+    function addText(at) {
+        if (at == null) { const last = S.texts[S.texts.length - 1]; at = last ? Math.min(total(), last.at + last.dur) : 0; }
+        const c = { id: uid(), at: Math.round(at * 10) / 10, dur: 3, text: '', pos: 'bottom', size: 'm', style: 'box' };
+        S.texts.push(c);
+        S.texts.sort((a, b) => a.at - b.at);
+        save(); draw();
+        const ta = document.querySelector('.mt-line[data-tid="' + c.id + '"] textarea');
+        if (ta) { ta.focus(); ta.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    }
+    function uploadLogo(file) {
+        const box = $('mt-lup');
+        box.hidden = false; box.classList.remove('mt-err'); box.textContent = mt('snUp', 0);
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/montage/upload?kind=image');
+        const code = premiumCode();
+        if (code) xhr.setRequestHeader('X-Aiyru-Code', code);
+        xhr.onload = () => {
+            let d = {};
+            try { d = JSON.parse(xhr.responseText); } catch (_) {}
+            if (!d.id) { box.classList.add('mt-err'); box.textContent = d.error || mt('failed'); return; }
+            logoUrl = URL.createObjectURL(file);
+            S.logo = { file: d.id, name: file.name, pos: (S.logo && S.logo.pos) || 'tr', size: 0.18, opacity: 0.9 };
+            save(); draw();
+        };
+        xhr.onerror = () => { box.classList.add('mt-err'); box.textContent = t('serverDown'); };
+        xhr.send(file);
     }
     function addVoice(at) {
         const avail = (PLAN && PLAN.dub) || [];
@@ -627,24 +716,28 @@ const Montage = (() => {
         if (!page || !page.contains(e.target)) return;
         const track = e.target.closest('[data-track]');
         if (track && !busy) {
-            const mk = e.target.closest('[data-vo],[data-sn]');
+            const mk = e.target.closest('[data-vo],[data-sn],[data-tx]');
             if (mk) {
-                const li = page.querySelector(mk.dataset.vo ? '.mt-line[data-vid="' + mk.dataset.vo + '"]' : '.mt-line[data-sid="' + mk.dataset.sn + '"]');
+                const li = page.querySelector(mk.dataset.vo ? '.mt-line[data-vid="' + mk.dataset.vo + '"]' : mk.dataset.tx ? '.mt-line[data-tid="' + mk.dataset.tx + '"]' : '.mt-line[data-sid="' + mk.dataset.sn + '"]');
                 if (li) { li.scrollIntoView({ behavior: 'smooth', block: 'center' }); li.classList.add('flash'); setTimeout(() => li.classList.remove('flash'), 1200); }
                 return;
             }
             const r = track.getBoundingClientRect();
             const at = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total();
             if (track.dataset.track === 'voice') addVoice(at);
+            else if (track.dataset.track === 'text') addText(at);
             else { addAt = Math.round(at * 10) / 10; $('mt-file').click(); }
             return;
         }
-        const b = e.target.closest('[data-vact],[data-sact]');
+        const b = e.target.closest('[data-vact],[data-sact],[data-tact],[data-lact]');
         if (!b) return;
         if (b.dataset.vact === 'add') { addVoice(); return; }
+        if (b.dataset.tact === 'add') { addText(); return; }
+        if (b.dataset.lact === 'del') { S.logo = null; save(); draw(); return; }
         const it = itemOf(b);
         if (!it) return;
         if (b.dataset.vact === 'del') { S.voices = S.voices.filter(v => v !== it); save(); draw(); }
+        else if (b.dataset.tact === 'del') { S.texts = S.texts.filter(c => c !== it); save(); draw(); }
         else if (b.dataset.vact === 'say') say(it, b);
         else if (b.dataset.sact === 'del') { S.sounds = S.sounds.filter(x => x !== it); save(); draw(); }
         else if (b.dataset.sact === 'play') {
@@ -659,12 +752,17 @@ const Montage = (() => {
         const page = $('montage-page');
         if (!page || !page.contains(e.target)) return;
         const el = e.target;
+        if (S.logo && (el.dataset.lsize !== undefined || el.dataset.lop !== undefined)) {
+            S.logo[el.dataset.lsize !== undefined ? 'size' : 'opacity'] = Number(el.value);
+            save();
+            return;
+        }
         const it = itemOf(el);
         if (!it) return;
         if (el.classList.contains('mt-text')) {
             it.text = el.value;
             // Пока голос не выбран вручную: казахские буквы — казахский голос того же пола.
-            if (!it.picked) {
+            if (it.voice && !it.picked) {
                 const kk = /[әғқңөұүһі]/i.test(it.text), g = it.voice.slice(3);
                 const want = kk ? 'kk_' + g : /[а-яё]/i.test(it.text) ? 'ru_' + g : it.voice;
                 if (want !== it.voice && ((PLAN && PLAN.dub) || []).includes(want)) {
@@ -691,11 +789,24 @@ const Montage = (() => {
         const el = e.target;
         if (el.id === 'mt-duck') { S.duck = el.checked; save(); return; }
         if (el.id === 'mt-file') { if (el.files[0]) upload(el.files[0]); el.value = ''; return; }
+        if (el.id === 'mt-logo') { if (el.files[0]) uploadLogo(el.files[0]); el.value = ''; return; }
+        if (el.id === 'mt-trans') { S.transition = el.checked ? 'fade' : ''; save(); return; }
+        if (el.dataset.lpos !== undefined && S.logo) { S.logo.pos = el.value; save(); return; }
         const it = itemOf(el);
         if (!it) return;
         if (el.dataset.voice !== undefined) { it.voice = el.value; it.picked = true; save(); }
+        else if (el.dataset.tpos !== undefined) { it.pos = el.value; save(); }
+        else if (el.dataset.tsize !== undefined) { it.size = el.value; save(); }
+        else if (el.dataset.tstyle !== undefined) { it.style = el.value; save(); }
+        else if (el.dataset.tdur !== undefined) {
+            const v = parseTime(el.value);
+            if (v && v >= 0.3) it.dur = v;
+            el.value = clock(it.dur);
+            save(); refreshStrip();
+        }
         else if (el.dataset.loop !== undefined) { it.loop = el.checked; save(); refreshStrip(); }
         else if (el.dataset.atr !== undefined && S.voices.includes(it)) { S.voices.sort((a, b) => a.at - b.at); save(); draw(); }
+        else if (el.dataset.atr !== undefined && S.texts.includes(it)) { S.texts.sort((a, b) => a.at - b.at); save(); draw(); }
         else if (el.dataset.at !== undefined || el.dataset.from !== undefined || el.dataset.dur !== undefined) {
             const v = parseTime(el.value);
             const key = el.dataset.at !== undefined ? 'at' : el.dataset.from !== undefined ? 'from' : 'dur';
@@ -705,6 +816,7 @@ const Montage = (() => {
             if (key === 'at') {
                 el.closest('.mt-line').querySelector('[data-atr]').value = it.at;
                 if (S.voices.includes(it)) { S.voices.sort((a, b) => a.at - b.at); save(); draw(); return; }
+                if (S.texts.includes(it)) { S.texts.sort((a, b) => a.at - b.at); save(); draw(); return; }
             }
             save(); refreshStrip();
         }
@@ -777,6 +889,9 @@ const Montage = (() => {
             voices: S.voices.filter(v => v.text.trim()).map(v => ({ at: v.at, text: v.text, voice: v.voice })),
             sounds: S.sounds.map(x => ({ file: x.file, at: x.at, from: x.from || 0, dur: x.dur || null, volume: x.volume != null ? x.volume : 1, loop: !!x.loop })),
             duck: S.duck !== false,
+            texts: S.texts.filter(c => c.text.trim()).map(c => ({ at: c.at, dur: c.dur, text: c.text, pos: c.pos, size: c.size, style: c.style })),
+            logo: S.logo ? { file: S.logo.file, pos: S.logo.pos, size: S.logo.size, opacity: S.logo.opacity } : null,
+            transition: S.transition || '',
             format: S.format, fit: S.fit, quality: S.quality, filename: name,
         };
         const finish = () => { busy = false; const r = $('mt-render'); if (r) r.disabled = false; const c = $('mt-clear'); if (c) c.disabled = false; };
@@ -825,6 +940,7 @@ const Montage = (() => {
                 // Загруженный звук устарел: помечаем его, чтобы загрузить снова.
                 const gone = /Звук (\d+) больше не хранится/.exec(st.error || '');
                 if (gone && S.sounds[gone[1] - 1]) { S.sounds[gone[1] - 1].gone = true; save(); }
+                if (/логотип больше не хранится/.test(st.error || '') && S.logo) { S.logo.gone = true; save(); }
                 finish();
                 return;
             }
