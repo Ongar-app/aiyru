@@ -396,6 +396,13 @@
         .edit-note { color: var(--err-ink); }
         .edit-note:empty { display: none; }
         .crown[hidden] { display: none; }
+        .fx-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 10px; }
+        .fx-row label { position: relative; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--field-solid); font-weight: 600; font-size: 14.5px; cursor: pointer; }
+        .fx-row input { position: absolute; opacity: 0; pointer-events: none; }
+        .fx-row label:has(input:checked) { border-color: var(--violet-l); background: color-mix(in srgb, var(--violet) 14%, var(--field-solid)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--violet) 35%, transparent); }
+        .fx-row label:has(input:focus-visible) { outline: 2px solid var(--cyan); }
+        .fx-ic { font-size: 20px; }
+        .sub-burn { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
         .subs-box { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--glass); }
         .subs-box .options { margin-top: 8px; align-items: center; }
         .subs-box .btn { padding: 7px 14px; font-size: 15px; }
@@ -671,6 +678,19 @@
                                         <p class="meta" data-i18n="editHint"></p>
                                         <p class="meta" id="seg-hint" data-i18n="segHint" hidden></p>
                                         <p class="meta edit-note" id="edit-note"></p>
+                                    </details>
+                                    <details class="edit-box" id="fx-box">
+                                        <summary>✨ <span data-i18n="fxTitle"></span> <span class="crown" id="fx-crown">👑</span></summary>
+                                        <div class="fx-row" role="radiogroup">
+                                            <label><input type="radio" name="fx" value="" checked><span class="fx-ic">🎬</span><span data-i18n="fxNone"></span></label>
+                                            <label><input type="radio" name="fx" value="vertical_blur"><span class="fx-ic">📱</span><span data-i18n="fxVertBlur"></span></label>
+                                            <label><input type="radio" name="fx" value="vertical"><span class="fx-ic">✂️</span><span data-i18n="fxVert"></span></label>
+                                            <label><input type="radio" name="fx" value="gif"><span class="fx-ic">🎞️</span>GIF</label>
+                                            <label><input type="radio" name="fx" value="sticker_tg"><span class="fx-ic">✈️</span><span data-i18n="fxTg"></span></label>
+                                            <label><input type="radio" name="fx" value="sticker_wa"><span class="fx-ic">💬</span><span data-i18n="fxWa"></span></label>
+                                        </div>
+                                        <p class="meta" data-i18n="fxHint"></p>
+                                        <p class="meta edit-note" id="fx-note"></p>
                                     </details>
                                     </div>
                                     <button id="go" class="btn btn-main go-big off" type="submit"><span id="go-text" data-i18n="download"></span></button>

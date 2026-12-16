@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::io::AsyncWriteExt;
 
-use super::{attachment, convert, source};
+use super::{attachment, convert, effects, source};
 
 /// Сколько держать готовый, но не забранный файл (или ошибку), прежде чем удалить.
 const DONE_TTL: Duration = Duration::from_secs(15 * 60);
@@ -86,6 +86,11 @@ struct Job {
     hls: bool,
     /// Что сделать с файлом после склейки.
     edit: Option<convert::Edit>,
+    /// GIF, стикер, 9:16 или вшитые субтитры: делается после обрезки.
+    effect: Option<effects::Effect>,
+    /// Какие куски исходника остались после обрезки или монтажа, мс: (начало, конец).
+    /// Пусто — видео целиком. По ним субтитры сдвигаются к речи.
+    ranges: Vec<(u64, Option<u64>)>,
     /// Сколько миллисекунд уже обработано при конвертации.
     converted: Arc<AtomicU64>,
     mime: &'static str,
@@ -139,7 +144,8 @@ pub fn start_cleanup() {
 fn set_stage(id: &str, stage: Stage, error: Option<String>) {
     if let Some(job) = jobs().lock().unwrap().get_mut(id) {
         // Файл склеен, но его ещё надо обработать: страница пока ждёт.
-        let stage = if stage == Stage::Ready && job.edit.is_some() { Stage::Converting } else { stage };
+        let pending = job.edit.is_some() || job.effect.is_some();
+        let stage = if stage == Stage::Ready && pending { Stage::Converting } else { stage };
         job.stage = stage;
         job.error = error;
         if matches!(stage, Stage::Ready | Stage::Failed) {
@@ -375,6 +381,47 @@ async fn apply_edit(id: &str) {
     }
 }
 
+/// Делает GIF, стикер, вертикальное видео или вшивает субтитры, если это попросили.
+async fn apply_effect(id: &str) {
+    let (input, effect, ranges, progress, filename) = {
+        let map = jobs().lock().unwrap();
+        let Some(j) = map.get(id) else { return };
+        if j.stage != Stage::Converting {
+            return;
+        }
+        let Some(effect) = j.effect.clone() else { return };
+        (j.out_path.clone(), effect, j.ranges.clone(), j.converted.clone(), j.filename.clone())
+    };
+    let out = effect.output();
+    let output = input.with_file_name(format!("effect.{}", out.ext));
+    tracing::info!("merge[{}]: делаю {:?} из {}", id, effect, filename);
+    let res = effects::run(&input, &output, &effect, &ranges, progress).await;
+    if let Some(j) = jobs().lock().unwrap().get_mut(id) {
+        j.effect = None;
+        if res.is_ok() {
+            j.out_path = output;
+            j.filename = convert::rename(&j.filename, out.ext);
+            j.mime = out.mime;
+        }
+    }
+    match res {
+        Ok(()) => {
+            let _ = tokio::fs::remove_file(&input).await;
+            tracing::info!("merge[{}]: готово", id);
+            set_stage(id, Stage::Ready, None);
+        }
+        Err(e) => {
+            tracing::warn!("merge[{}]: обработка не удалась: {}", id, e);
+            let msg = if e.contains("субтитр") || e.contains("YouTube") {
+                format!("Не удалось вшить субтитры: {e}")
+            } else {
+                "Не удалось обработать видео.".to_string()
+            };
+            set_stage(id, Stage::Failed, Some(msg));
+        }
+    }
+}
+
 #[derive(Deserialize)]
 pub struct StartRequest {
     video: Option<String>,
@@ -389,6 +436,8 @@ pub struct StartRequest {
     whole: bool,
     /// Вырезать фрагмент или конвертировать (Премиум).
     edit: Option<convert::Edit>,
+    /// GIF, стикер, 9:16, субтитры в кадре (Премиум).
+    effect: Option<effects::Effect>,
 }
 
 // POST /merge/start
@@ -400,6 +449,22 @@ pub async fn start_handler(headers: HeaderMap, Json(req): Json<StartRequest>) ->
     if edit.is_some() && !crate::plan::from_headers(&headers).premium {
         return (StatusCode::FORBIDDEN, Json(json!({ "error": "Обрезка и конвертация доступны в Премиуме." }))).into_response();
     }
+    let effect = match req.effect.map(effects::Effect::validated).transpose() {
+        Ok(e) => e.flatten(),
+        Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
+    };
+    if effect.is_some() && !crate::plan::from_headers(&headers).premium {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "GIF, стикеры и вертикальное видео доступны в Премиуме." }))).into_response();
+    }
+    let ms = |s: Option<f64>| s.map(|s| (s * 1000.0) as u64);
+    let ranges: Vec<(u64, Option<u64>)> = match &edit {
+        Some(e) => match &e.segments {
+            Some(segs) => segs.iter().map(|g| (ms(g.start).unwrap_or(0), ms(g.end))).collect(),
+            None if e.start.is_some() || e.end.is_some() => vec![(ms(e.start).unwrap_or(0), ms(e.end))],
+            None => Vec::new(),
+        },
+        None => Vec::new(),
+    };
     let video = req.video.filter(|s| !s.is_empty());
     let audio = req.audio.filter(|s| !s.is_empty());
     let hls = req.hls.filter(|s| !s.is_empty());
@@ -413,6 +478,10 @@ pub async fn start_handler(headers: HeaderMap, Json(req): Json<StartRequest>) ->
         }
     }
     let audio_only = if hls.is_some() { mode == "audio" } else { video.is_none() };
+    let to_audio = edit.as_ref().map_or(false, |e| e.output(audio_only).audio_only);
+    if effect.is_some() && (audio_only || to_audio) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Для этого нужен файл с картинкой, а не только звук." }))).into_response();
+    }
     let filename = req.filename.unwrap_or_else(|| {
         if audio_only { "audio.m4a".into() } else { "video.mp4".into() }
     });
@@ -443,6 +512,8 @@ pub async fn start_handler(headers: HeaderMap, Json(req): Json<StartRequest>) ->
                 dir: Some(TempDir(dir.clone())),
                 hls: hls.is_some(),
                 edit,
+                effect,
+                ranges,
                 converted: Arc::new(AtomicU64::new(0)),
                 mime: if audio_only { "audio/mp4" } else { "video/mp4" },
             },
@@ -456,6 +527,7 @@ pub async fn start_handler(headers: HeaderMap, Json(req): Json<StartRequest>) ->
             None => run_job(job_id.clone(), video, audio, whole, dir).await,
         }
         apply_edit(&job_id).await;
+        apply_effect(&job_id).await;
     });
     Json(json!({ "id": id })).into_response()
 }
