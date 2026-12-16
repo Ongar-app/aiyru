@@ -100,6 +100,21 @@ step "5+ Озвучка перевода: Piper и голоса (первый р
   done
 ) || echo "Озвучка не установилась (можно запустить скрипт ещё раз позже)." >&2
 
+step "5+ Текст из видео: распознавание речи faster-whisper (первый раз ~500 МБ)"
+(
+  set -e
+  "$APP_DIR/piper-venv/bin/pip" install -q --upgrade "faster-whisper>=1.1,<2"
+  # Модель качаем обычным curl: так не нужен вход на Hugging Face.
+  W="$APP_DIR/whisper/small"
+  mkdir -p "$W"
+  for f in config.json model.bin tokenizer.json vocabulary.txt; do
+    if [ ! -s "$W/$f" ]; then
+      curl -fsSL -o "$W/$f.part" "https://huggingface.co/Systran/faster-whisper-small/resolve/main/$f"
+      mv "$W/$f.part" "$W/$f"
+    fi
+  done
+) || echo "Распознавание речи не установилось (можно запустить скрипт ещё раз позже)." >&2
+
 step "6/7 Настройки и автозапуск"
 if [ ! -f "$APP_DIR/.env" ]; then
   SECRET="$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')"

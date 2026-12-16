@@ -18,6 +18,7 @@ pub mod merge;
 mod convert;
 mod effects;
 pub mod dub;
+pub mod stt;
 pub mod subtitles;
 pub mod summary;
 pub mod assets;

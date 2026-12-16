@@ -1,6 +1,6 @@
 //! «Сделать из видео» (Премиум): GIF, стикеры для Telegram и WhatsApp,
 //! вертикальное видео 9:16 для Reels, Shorts и TikTok, вшитые субтитры,
-//! озвучка перевода голосом Piper (см. dub.rs).
+//! озвучка перевода голосом Piper (см. dub.rs), текст из видео (см. stt.rs).
 //!
 //! Работает после склейки и обрезки, над тем же файлом во временной папке
 //! задания, поэтому на сервере ничего не задерживается.
@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::{dub, subtitles};
+use super::{dub, stt, subtitles};
 
 fn yes() -> bool {
     true
@@ -37,12 +37,15 @@ pub struct Subs {
 
 #[derive(Debug, Clone, Deserialize, Default, PartialEq)]
 pub struct Effect {
-    /// "gif", "sticker_tg", "sticker_wa", "vertical", "vertical_blur" или пусто.
+    /// "gif", "sticker_tg", "sticker_wa", "vertical", "vertical_blur",
+    /// "transcript" (текст из видео, результат — SRT) или пусто.
     pub kind: Option<String>,
     /// Субтитры: вшить в картинку и/или озвучить.
     pub subs: Option<Subs>,
     /// Озвучить субтитры этим голосом: kk_f, kk_m, ru_f, ru_m.
     pub dub: Option<String>,
+    /// Для "transcript": язык речи (kk, ru, en…). Пусто — определить самому.
+    pub lang: Option<String>,
 }
 
 /// Что получится после обработки.
@@ -56,7 +59,7 @@ impl Effect {
     pub fn validated(self) -> Result<Option<Effect>, &'static str> {
         let kind = self.kind.filter(|k| !k.is_empty() && k != "none");
         if let Some(k) = &kind {
-            if !matches!(k.as_str(), "gif" | "sticker_tg" | "sticker_wa" | "vertical" | "vertical_blur") {
+            if !matches!(k.as_str(), "gif" | "sticker_tg" | "sticker_wa" | "vertical" | "vertical_blur" | "transcript") {
                 return Err("Неизвестная обработка.");
             }
         }
@@ -75,6 +78,13 @@ impl Effect {
             }
             _ => None,
         };
+        if kind.as_deref() == Some("transcript") {
+            let lang = self.lang.filter(|l| !l.is_empty());
+            if lang.as_deref().map_or(false, |l| !stt::valid_lang(l)) {
+                return Err("Неверный язык речи.");
+            }
+            return Ok(Some(Effect { kind, subs: None, dub: None, lang }));
+        }
         let dub = self.dub.filter(|d| !d.is_empty() && d != "none");
         if let Some(d) = &dub {
             if !dub::known(d) {
@@ -100,7 +110,12 @@ impl Effect {
         if kind.is_none() && subs.is_none() {
             return Ok(None);
         }
-        Ok(Some(Effect { kind, subs, dub }))
+        Ok(Some(Effect { kind, subs, dub, lang: None }))
+    }
+
+    /// Текст из видео: картинка для него не нужна, хватит звука.
+    pub fn is_transcript(&self) -> bool {
+        self.kind.as_deref() == Some("transcript")
     }
 
     pub fn output(&self) -> Output {
@@ -108,6 +123,7 @@ impl Effect {
             Some("gif") => Output { ext: "gif", mime: "image/gif" },
             Some("sticker_tg") => Output { ext: "webm", mime: "video/webm" },
             Some("sticker_wa") => Output { ext: "webp", mime: "image/webp" },
+            Some("transcript") => Output { ext: "srt", mime: "application/x-subrip; charset=utf-8" },
             _ => Output { ext: "mp4", mime: "video/mp4" },
         }
     }
@@ -230,6 +246,11 @@ fn remap(cues: Vec<subtitles::Cue>, ranges: &[(u64, Option<u64>)]) -> Vec<subtit
 /// (чтобы субтитры совпали с речью). В `progress` пишет обработанные миллисекунды.
 pub async fn run(input: &Path, output: &Path, effect: &Effect, ranges: &[(u64, Option<u64>)], progress: Arc<AtomicU64>) -> Result<(), String> {
     let dir = input.parent().ok_or("нет папки")?;
+    // Текст из видео: распознанная речь сразу становится файлом SRT.
+    if effect.is_transcript() {
+        let cues = stt::transcribe(input, dir, effect.lang.as_deref(), progress).await?;
+        return tokio::fs::write(output, subtitles::to_srt(&cues)).await.map_err(|e| e.to_string());
+    }
     let mut cues = Vec::new();
     if let Some(s) = &effect.subs {
         let url = subtitles::track_url(&s.url).ok_or("неверная ссылка на субтитры")?;
@@ -308,6 +329,7 @@ mod tests {
             kind: kind.map(str::to_string),
             subs: subs.map(|u| Subs { url: u.to_string(), tlang: Some("kk".into()), burn: true }),
             dub: None,
+            lang: None,
         }
     }
     const TRACK: &str = "https://www.youtube.com/api/timedtext?v=x&lang=en";
@@ -332,6 +354,11 @@ mod tests {
         // Субтитры без вшивания и без озвучки ничего не делают.
         let idle = Effect { subs: Some(Subs { url: TRACK.into(), tlang: None, burn: false }), ..fx(None, None) };
         assert_eq!(idle.validated(), Ok(None));
+        // Текст из видео: только язык речи, субтитры и голос не нужны.
+        let tr = Effect { lang: Some("kk".into()), ..fx(Some("transcript"), Some(TRACK)) }.validated().unwrap().unwrap();
+        assert!(tr.is_transcript() && tr.subs.is_none());
+        assert_eq!(tr.output().ext, "srt");
+        assert!(Effect { lang: Some("KK!".into()), ..fx(Some("transcript"), None) }.validated().is_err());
     }
 
     #[test]

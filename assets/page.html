@@ -403,6 +403,12 @@
         .fx-row label:has(input:focus-visible) { outline: 2px solid var(--cyan); }
         .fx-ic { font-size: 20px; }
         .sub-burn { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+        .fx-lang { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-weight: 600; }
+        .fx-lang[hidden], .fx-row label[hidden] { display: none; }
+        .tx-box { margin-top: 10px; text-align: left; }
+        .tx-text { max-height: 260px; overflow: auto; white-space: pre-line; margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: var(--field-solid); color: var(--ink); font-size: 15px; line-height: 1.5; }
+        .tx-box .options { gap: 8px; }
+        .tx-box .btn { padding: 7px 14px; font-size: 15px; }
         .subs-box { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--glass); }
         .subs-box .options { margin-top: 8px; align-items: center; }
         .subs-box .btn { padding: 7px 14px; font-size: 15px; }
@@ -688,7 +694,16 @@
                                             <label><input type="radio" name="fx" value="gif"><span class="fx-ic">🎞️</span>GIF</label>
                                             <label><input type="radio" name="fx" value="sticker_tg"><span class="fx-ic">✈️</span><span data-i18n="fxTg"></span></label>
                                             <label><input type="radio" name="fx" value="sticker_wa"><span class="fx-ic">💬</span><span data-i18n="fxWa"></span></label>
+                                            <label id="fx-tr" hidden><input type="radio" name="fx" value="transcript"><span class="fx-ic">📝</span><span data-i18n="fxText"></span></label>
                                         </div>
+                                        <label class="fx-lang" id="fx-lang-box" hidden><span data-i18n="fxLang"></span>
+                                            <select id="fx-lang">
+                                                <option value="" data-i18n="fxLangAuto"></option>
+                                                <option value="kk">Қазақша</option>
+                                                <option value="ru">Русский</option>
+                                                <option value="en">English</option>
+                                            </select>
+                                        </label>
                                         <p class="meta" data-i18n="fxHint"></p>
                                         <p class="meta edit-note" id="fx-note"></p>
                                     </details>

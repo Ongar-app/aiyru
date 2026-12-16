@@ -412,7 +412,11 @@ async fn apply_effect(id: &str) {
         }
         Err(e) => {
             tracing::warn!("merge[{}]: обработка не удалась: {}", id, e);
-            let msg = if e.contains("субтитр") || e.contains("YouTube") {
+            let msg = if effect.is_transcript() {
+                format!("Не удалось получить текст: {e}.")
+            } else if e.starts_with("озвучка") {
+                format!("Не удалось озвучить: {e}.")
+            } else if e.contains("субтитр") || e.contains("YouTube") {
                 format!("Не удалось вшить субтитры: {e}")
             } else {
                 "Не удалось обработать видео.".to_string()
@@ -479,7 +483,7 @@ pub async fn start_handler(headers: HeaderMap, Json(req): Json<StartRequest>) ->
     }
     let audio_only = if hls.is_some() { mode == "audio" } else { video.is_none() };
     let to_audio = edit.as_ref().map_or(false, |e| e.output(audio_only).audio_only);
-    if effect.is_some() && (audio_only || to_audio) {
+    if effect.as_ref().map_or(false, |e| !e.is_transcript()) && (audio_only || to_audio) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Для этого нужен файл с картинкой, а не только звук." }))).into_response();
     }
     let silent = if hls.is_some() { mode == "mute" } else { audio.is_none() && !req.whole };
