@@ -77,6 +77,7 @@ function applyLang() {
     drawWeather();
     drawPlan();
     if (!$('view-library').hidden) drawLibrary();
+    if (typeof Montage !== 'undefined') Montage.draw();
     Player.draw();
     $('ios-steps').innerHTML = t('iosSteps').replace('{SHARE}', SHARE_ICON);
     // Перерисовываем результат на новом языке, если не идёт скачивание.
@@ -192,11 +193,12 @@ $('hdr-theme').addEventListener('click', () => setSide(true));
 drawTheme();
 
 // ---------- разделы: главная, оферта, правообладателям ----------
-const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders', premium: '/premium', library: '/library' };
+const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders', premium: '/premium', library: '/library', montage: '/montage' };
 function viewFromPath() {
     if (location.pathname.startsWith('/offer')) return 'offer';
     if (location.pathname.startsWith('/premium')) return 'premium';
     if (location.pathname.startsWith('/library')) return 'library';
+    if (location.pathname.startsWith('/montage')) return 'montage';
     if (location.pathname.startsWith('/rightholders')) return 'rights';
     return 'home';
 }
@@ -206,6 +208,7 @@ function showView(v) {
     const slot = v === 'library' ? $('lib-slot') : $('home-slot');
     if ($('player').parentElement !== slot) slot.appendChild($('player'));
     if (v === 'library') drawLibrary();
+    if (v === 'montage') Montage.draw();
     document.querySelectorAll('.side-nav a, .topnav a, .tabbar a').forEach(a => a.classList.toggle('on', a.dataset.nav === v));
     if (TG) TG.BackButton[v === 'home' ? 'hide' : 'show']();
     window.scrollTo(0, 0);
@@ -707,7 +710,9 @@ async function showTranscript(id, filename, text) {
     });
 }
 
-async function takeFile(id, filename, st, bar, text) {
+// src — откуда забрать файл (по умолчанию готовое задание /merge).
+async function takeFile(id, filename, st, bar, text, src) {
+    src = src || '/merge/file?id=' + id;
     if (/\.srt$/i.test(filename)) {
         try { await showTranscript(id, filename, text); } catch (err) { text.textContent = err.message || t('pFail'); }
         return;
@@ -715,12 +720,12 @@ async function takeFile(id, filename, st, bar, text) {
     const kind = st.audio ? 'audio' : /\.(gif|webp)$/i.test(filename) ? 'photo' : 'video';
     if (!window.ReadableStream || (st.size && st.size > BLOB_MAX)) {
         text.textContent = t('pDone');
-        window.location.href = '/merge/file?id=' + id;
+        window.location.href = src;
         if (st.size > BLOB_MAX) playerNote(filename, t('playerBig'));
         return;
     }
     try {
-        const res = await fetch('/merge/file?id=' + id);
+        const res = await fetch(src);
         if (!res.ok || !res.body) throw new Error(t('pFail'));
         const total = Number(res.headers.get('Content-Length')) || st.size || 0;
         const reader = res.body.getReader();
@@ -796,6 +801,12 @@ function render(data, mode, fresh = true) {
     if (data && data.status === 'playlist') { renderPlaylist(data, mode); return; }
     renderResult(data, mode, fresh);
     if (data && data.subtitles && data.status !== 'error') { subsPanel(data); wireBurn(); }
+    // Видео можно отправить в монтаж: склеить с кусками других видео.
+    if (data && data.status !== 'error' && data.status !== 'playlist' && lastLink && !isPhoto(data.filename || (data.output && data.output.filename) || '') &&
+        mode !== 'audio' && !data.audioOnly && typeof Montage !== 'undefined') {
+        const btn = Montage.offerButton(lastLink, data.output && data.output.metadata && data.output.metadata.title);
+        if (btn) result.insertAdjacentHTML('beforeend', '<div class="row lib-actions">' + btn + '</div>');
+    }
     // Видео из плейлиста: можно скачать весь плейлист (Премиум).
     if (data && data.inPlaylist && data.status !== 'error') {
         result.insertAdjacentHTML('beforeend', '<div class="row lib-actions"><button type="button" class="btn btn-plain" id="bt-open">📃 ' +

@@ -39,6 +39,35 @@ fn content_range_total(resp: &reqwest::Response) -> Option<u64> {
 }
 
 pub async fn open(raw: &str) -> Result<Source, StatusCode> {
+    let (resp, client, target) = request(raw, None).await?;
+    let chunked = is_googlevideo(&target);
+    let content_type = resp.headers().get(reqwest::header::CONTENT_TYPE).cloned();
+    if chunked && resp.status() == StatusCode::PARTIAL_CONTENT {
+        if let Some(total) = content_range_total(&resp) {
+            return Ok(Source {
+                status: StatusCode::OK,
+                content_type,
+                length: Some(total),
+                body: chunked_stream(resp, client, target, total),
+            });
+        }
+    }
+    Ok(Source {
+        status: resp.status(),
+        content_type,
+        length: resp.content_length(),
+        body: Box::pin(resp.bytes_stream().map(|r| r.map_err(std::io::Error::other))),
+    })
+}
+
+/// Часть файла `start..=end` (для плеера, который перематывает видео).
+/// Ответ сервиса возвращается как есть: 206 с Content-Range или 200, если он не умеет части.
+pub async fn open_range(raw: &str, start: u64, end: u64) -> Result<reqwest::Response, StatusCode> {
+    request(raw, Some((start, end))).await.map(|(resp, _, _)| resp)
+}
+
+/// Запрос с проверкой каждого редиректа. Без `range` файлы YouTube просятся первым куском.
+async fn request(raw: &str, range: Option<(u64, u64)>) -> Result<(reqwest::Response, reqwest::Client, reqwest::Url), StatusCode> {
     // Заголовки, которые сервис попросил для этой ссылки (cookie TikTok, User-Agent VK).
     let extra = common::headers_for(raw);
     let mut current = raw.to_string();
@@ -59,14 +88,19 @@ pub async fn open(raw: &str) -> Result<Source, StatusCode> {
             .build()
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
 
-        let chunked = is_googlevideo(&target);
         let mut request = client.get(target.clone());
         for (name, value) in &extra {
             request = request.header(name.as_str(), value.as_str());
         }
-        if chunked {
+        match range {
+            Some((start, end)) => {
+                request = request.header(reqwest::header::RANGE, format!("bytes={}-{}", start, end));
+            }
             // YouTube отдаёт файлы быстро только кусками, поэтому качаем по частям.
-            request = request.header(reqwest::header::RANGE, format!("bytes=0-{}", CHUNK_SIZE - 1));
+            None if is_googlevideo(&target) => {
+                request = request.header(reqwest::header::RANGE, format!("bytes=0-{}", CHUNK_SIZE - 1));
+            }
+            None => {}
         }
         let resp = request.send().await.map_err(|e| {
             tracing::warn!("source: запрос не прошёл: {}", e);
@@ -90,24 +124,7 @@ pub async fn open(raw: &str) -> Result<Source, StatusCode> {
                 resp.status()
             );
         }
-
-        let content_type = resp.headers().get(reqwest::header::CONTENT_TYPE).cloned();
-        if chunked && resp.status() == StatusCode::PARTIAL_CONTENT {
-            if let Some(total) = content_range_total(&resp) {
-                return Ok(Source {
-                    status: StatusCode::OK,
-                    content_type,
-                    length: Some(total),
-                    body: chunked_stream(resp, client, target, total),
-                });
-            }
-        }
-        return Ok(Source {
-            status: resp.status(),
-            content_type,
-            length: resp.content_length(),
-            body: Box::pin(resp.bytes_stream().map(|r| r.map_err(std::io::Error::other))),
-        });
+        return Ok((resp, client, target));
     }
     Err(StatusCode::BAD_GATEWAY)
 }

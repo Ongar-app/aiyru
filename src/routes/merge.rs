@@ -137,6 +137,7 @@ pub fn start_cleanup() {
         loop {
             tick.tick().await;
             purge_expired();
+            super::montage::purge_expired();
         }
     });
 }

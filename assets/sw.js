@@ -11,7 +11,7 @@ const SHELL = [
     '/assets/icon-192.png',
     '/assets/icon-512.png',
 ];
-const PAGES = ['/', '/offer', '/rightholders', '/premium', '/library'];
+const PAGES = ['/', '/offer', '/rightholders', '/premium', '/library', '/montage'];
 
 self.addEventListener('install', event => {
     event.waitUntil((async () => {
