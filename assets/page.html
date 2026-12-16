@@ -388,6 +388,8 @@
         .edit-box.on { border-style: solid; border-color: var(--violet-l); }
         .edit-box summary { cursor: pointer; font-weight: 600; }
         .edit-box .options { margin-top: 10px; }
+        .edit-box label:has(#edit-format) { max-width: 100%; min-width: 0; }
+        #edit-format { max-width: 100%; min-width: 0; text-overflow: ellipsis; }
         .edit-time { width: 90px; padding: 7px 10px; font-size: 15px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--field-solid); color: var(--ink); }
         .edit-seg { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; }
         .edit-seg .seg-n, .seg-n { min-width: 22px; color: var(--muted); font-weight: 700; }
@@ -561,6 +563,7 @@
         table.plans th, table.plans td { padding: 11px 12px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
         table.plans th { font-size: 17px; }
         table.plans td + td, table.plans th + th { text-align: center; width: 26%; }
+        @media (max-width: 600px) { table.plans { font-size: 13.5px; table-layout: fixed; } table.plans th, table.plans td { padding: 9px 6px; overflow-wrap: anywhere; } table.plans th { font-size: 15px; } }
         table.plans .paid { background: color-mix(in srgb, var(--violet) 12%, transparent); }
         .prem-status { margin: 14px 0; }
         .prem-code { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
@@ -647,6 +650,7 @@
             <nav class="topnav">
                 <a href="/" data-nav="home" data-i18n="tabHome"></a>
                 <a href="/library" data-nav="library" data-i18n="navLibrary"></a>
+                <a href="/montage" data-nav="montage" data-i18n="navMontage"></a>
                 <a href="/premium" data-nav="premium" data-i18n="navPremium"></a>
             </nav>
             <div class="hdr-item wx" id="wx" hidden></div>

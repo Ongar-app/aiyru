@@ -459,7 +459,7 @@ pub async fn start_handler(headers: HeaderMap, Json(req): Json<StartRequest>) ->
         Err(msg) => return (StatusCode::BAD_REQUEST, Json(json!({ "error": msg }))).into_response(),
     };
     if effect.is_some() && !crate::plan::from_headers(&headers).premium {
-        return (StatusCode::FORBIDDEN, Json(json!({ "error": "GIF, стикеры и вертикальное видео доступны в Премиуме." }))).into_response();
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "GIF, стикеры, 9:16, субтитры в кадре, озвучка и текст из видео доступны в Премиуме." }))).into_response();
     }
     let ms = |s: Option<f64>| s.map(|s| (s * 1000.0) as u64);
     let ranges: Vec<(u64, Option<u64>)> = match &edit {

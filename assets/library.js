@@ -494,8 +494,28 @@ async function fetchVideo(link, mode, quality, signal, onText) {
         const code = data.error && data.error.code;
         throw new Error(t('err')[code] || I18N.ru.err[code] || t('pFail'));
     }
+    // Пост из нескольких файлов (карусель Instagram, Threads): забираем все по очереди.
+    if (data.status === 'picker' && Array.isArray(data.picker)) {
+        const out = [];
+        for (let i = 0; i < data.picker.length; i++) {
+            const item = data.picker[i];
+            const name = item.filename || ('file_' + (i + 1));
+            onText((i + 1) + '/' + data.picker.length);
+            const f = await fetch(tunnelSrc(item.url, name), { signal });
+            if (!f.ok) throw new Error(t('pFail'));
+            out.push({ blob: await f.blob(), filename: name, kind: item.type === 'photo' || isPhoto(name) ? 'photo' : mediaKind(name, item.type) });
+        }
+        if (!out.length) throw new Error(t('noFiles'));
+        return out;
+    }
     const plan = downloadPlan(data, mode);
     if (!plan) throw new Error(t('noFiles'));
+    // Фото: просто файл, обрезка и эффекты к нему не применяются.
+    if (plan.direct && isPhoto(plan.filename)) {
+        const f = await fetch(tunnelSrc(plan.direct, plan.filename), { signal });
+        if (!f.ok) throw new Error(t('pFail'));
+        return [{ blob: await f.blob(), filename: plan.filename, kind: 'photo' }];
+    }
     // Формат из «Обрезка и формат» (например, mp3 320) применяется ко всем видео плейлиста.
     const edit = FFMPEG ? currentEdit(true) : null;
     if (edit) {
@@ -519,7 +539,7 @@ async function fetchVideo(link, mode, quality, signal, onText) {
         if (!f.ok) throw new Error(t('pFail'));
         blob = await f.blob();
     }
-    return { blob, filename: plan.filename, kind: plan.kind };
+    return [{ blob, filename: plan.filename, kind: plan.kind }];
 }
 
 function fmtLen(s) {
@@ -568,11 +588,13 @@ function renderPlaylist(data, mode) {
             li.scrollIntoView({ block: 'nearest' });
             try {
                 const link = it.link || 'https://www.youtube.com/watch?v=' + it.id;
-                const f = await fetchVideo(link, mode, quality, signal, s => { st.textContent = '⏳ ' + s; });
-                if ($('bt-save').checked) { const u = URL.createObjectURL(f.blob); saveBlob(u, f.filename); setTimeout(() => URL.revokeObjectURL(u), 60000); }
-                if (Lib.keep()) {
-                    const id = await Lib.addFile(f.blob, f.filename, f.kind, it.link || 'https://youtu.be/' + it.id);
-                    if (list) await Lib.addToList(list.id, id);
+                const files = await fetchVideo(link, mode, quality, signal, s => { st.textContent = '⏳ ' + s; });
+                for (const f of files) {
+                    if ($('bt-save').checked) { const u = URL.createObjectURL(f.blob); saveBlob(u, f.filename); setTimeout(() => URL.revokeObjectURL(u), 60000); }
+                    if (Lib.keep()) {
+                        const id = await Lib.addFile(f.blob, f.filename, f.kind, it.link || 'https://youtu.be/' + it.id);
+                        if (list) await Lib.addToList(list.id, id);
+                    }
                 }
                 st.textContent = '✓';
                 ok++;
