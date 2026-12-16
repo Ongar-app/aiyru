@@ -92,14 +92,15 @@ async fn main() {
         .route("/plan", get(routes::plan_handler))
         .route("/playlist", post(routes::playlist_handler))
         .route("/subtitles", get(routes::subtitles::handler))
-        .route("/summary", post(routes::summary::handler))
         .route("/weather", get(routes::weather::weather_handler))
         .route("/assets/:name", get(routes::assets::asset_handler))
         .route("/manifest.webmanifest", get(routes::pwa::manifest_handler))
         .route("/sw.js", get(routes::pwa::sw_handler))
-        .layer(cors)
         // Ссылки YouTube длинные (до 2–3 КБ каждая), а в задании склейки их две.
         .layer(RequestBodyLimitLayer::new(64 * 1024))
+        // Пересказ может прийти с текстом распознанной речи: ему можно больше.
+        .route("/summary", post(routes::summary::handler).layer(RequestBodyLimitLayer::new(2 * 1024 * 1024)))
+        .layer(cors)
         .with_state(state.clone());
 
     let addr = format!("{}:{}", config.listen_address, config.api_port);

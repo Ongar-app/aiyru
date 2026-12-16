@@ -396,6 +396,12 @@ function currentFx() {
     const kind = ($('form').querySelector('input[name=fx]:checked') || {}).value || '';
     const mode = $('form').querySelector('input[name=mode]:checked').value;
     const subs = burn && (burn.burn || burn.dub) ? burn : null;
+    // Текст из видео: только язык речи, работает и для «Только звук».
+    if (kind === 'transcript') {
+        const n = PLAN && !PLAN.premium ? t('fxPremium') : '';
+        $('fx-note').textContent = n;
+        return n ? null : { kind, lang: $('fx-lang').value || null };
+    }
     let note = '';
     if (!kind && !subs) note = '';
     else if (PLAN && !PLAN.premium) note = t('fxPremium');
@@ -413,11 +419,13 @@ function currentFx() {
 }
 function fxName(name, fx) {
     const base = name.replace(/\.[^.]+$/, '');
+    if (fx.kind === 'transcript') return base + '.srt';
     if (FX_EXT[fx.kind]) return base + (fx.kind.startsWith('sticker') ? '.sticker.' : '.') + FX_EXT[fx.kind];
     const lang = fx.subs && (fx.subs.tlang || (fx.dub ? fx.dub.slice(0, 2) : 'subs'));
     return base + (fx.kind ? '.9x16' : '') + (lang ? '.' + lang : '') + (fx.dub ? '.voice' : '') + '.mp4';
 }
 function fxLabel(fx) {
+    if (fx.kind === 'transcript') return t('dlText');
     if (fx.kind === 'gif') return t('dlGif');
     if (fx.kind && fx.kind.startsWith('sticker')) return t('dlSticker');
     if (fx.kind) return t('dlVertical');
@@ -426,12 +434,17 @@ function fxLabel(fx) {
 }
 function drawFx() {
     $('fx-crown').hidden = isPremium();
+    $('fx-tr').hidden = !(PLAN && PLAN.stt);
+    const tr = $('form').querySelector('input[name=fx][value=transcript]');
+    if (tr.checked && $('fx-tr').hidden) $('form').querySelector('input[name=fx][value=""]').checked = true;
+    $('fx-lang-box').hidden = !tr.checked;
     $('fx-box').classList.toggle('on', !!currentFx());
 }
 // Перерисовать кнопки результата под новый выбор, если сейчас ничего не качается.
 function redrawResult() {
     if (lastRender && !batch && !result.querySelector('button.job:disabled')) render(lastRender.data, lastRender.mode, false);
 }
+$('fx-lang').addEventListener('change', redrawResult);
 $('form').querySelectorAll('input[name=fx]').forEach(r => r.addEventListener('change', () => {
     drawFx();
     redrawResult();
@@ -550,8 +563,10 @@ function jobButton(job, filename, label) {
         // В mp3 или m4a остаётся только звук.
         if (edit.format && edit.format !== 'compress') label = t('dlAudio');
     }
-    const fx = job.audio && !job.video ? null : currentFx();
-    if (fx && !(edit && edit.format && edit.format !== 'compress')) {
+    let fx = currentFx();
+    const toAudio = (job.audio && !job.video) || (edit && edit.format && edit.format !== 'compress');
+    if (fx && toAudio && fx.kind !== 'transcript') fx = null;
+    if (fx) {
         job.effect = fx;
         filename = fxName(filename, fx);
         label = fxLabel(fx);
@@ -634,7 +649,69 @@ async function runJob(jb) {
 // браузер держит его у себя, сохраняет в загрузки и открывает в плеере.
 // Слишком большой файл не держим в памяти: он просто скачивается, как раньше.
 const BLOB_MAX = 1536 * 1048576;
+// Текст из видео: SRT → обычный текст без времени, повторы подряд убраны.
+function srtToText(srt) {
+    const out = [];
+    srt.replace(/\r/g, '').split(/\n\s*\n/).forEach(block => {
+        block.split('\n').filter(l => l.trim() && !/^\d+$/.test(l.trim()) && !/-->/.test(l)).forEach(l => {
+            if (out[out.length - 1] !== l.trim()) out.push(l.trim());
+        });
+    });
+    return out.join('\n');
+}
+function saveText(body, name, type) {
+    const u = URL.createObjectURL(new Blob([body], { type }));
+    saveBlob(u, name);
+    setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+async function showTranscript(id, filename, text) {
+    const res = await fetch('/merge/file?id=' + id);
+    if (!res.ok) throw new Error(t('pFail'));
+    const srt = await res.text();
+    const plain = srtToText(srt);
+    const base = filename.replace(/\.[^.]+$/, '');
+    text.innerHTML = '<div class="tx-box"><b>📝 ' + esc(t('txTitle')) + '</b><div class="tx-text">' + esc(plain) + '</div>' +
+        '<div class="options"><button type="button" class="btn btn-plain" data-tx="txt">⬇ ' + esc(t('txTxt')) + '</button>' +
+        '<button type="button" class="btn btn-plain" data-tx="srt">⬇ SRT</button>' +
+        '<button type="button" class="btn btn-plain" data-tx="copy">' + esc(t('aiCopy')) + '</button>' +
+        (PLAN && PLAN.ai ? '<button type="button" class="btn btn-plain" data-tx="ai">✨ ' + esc(t('aiBtn')) + '</button>' : '') +
+        '</div><p class="meta tx-msg">' + esc(t('txNote')) + '</p><div class="msg info tx-ai" hidden></div></div>';
+    const box = text.querySelector('.tx-box');
+    const msg = box.querySelector('.tx-msg');
+    box.addEventListener('click', async e => {
+        const b = e.target.closest('button[data-tx]');
+        if (!b) return;
+        const what = b.dataset.tx;
+        if (what === 'txt') saveText(plain + '\n', base + '.txt', 'text/plain;charset=utf-8');
+        else if (what === 'srt') saveText(srt, base + '.srt', 'application/x-subrip;charset=utf-8');
+        else if (what === 'copy') { navigator.clipboard && navigator.clipboard.writeText(plain); b.textContent = '✓'; }
+        else if (what === 'ai') {
+            b.disabled = true;
+            msg.textContent = t('aiWait');
+            try {
+                const r = await fetch('/summary', {
+                    method: 'POST',
+                    headers: planHeaders({ 'Content-Type': 'application/json' }),
+                    body: JSON.stringify({ text: plain, lang: LANG, title: base }),
+                });
+                let d = {};
+                try { d = await r.json(); } catch (_) {}
+                if (!r.ok || !d.summary) throw new Error(d.error || t('pFail'));
+                const out = box.querySelector('.tx-ai');
+                out.innerHTML = '<b>✨ ' + esc(t('aiTitle')) + '</b><div style="white-space:pre-line;margin-top:6px">' + esc(d.summary) + '</div>';
+                out.hidden = false;
+                msg.textContent = t('aiNote');
+            } catch (err) { msg.textContent = err.message; }
+            b.disabled = false;
+        }
+    });
+}
+
 async function takeFile(id, filename, st, bar, text) {
+    if (/\.srt$/i.test(filename)) {
+        try { await showTranscript(id, filename, text); } catch (err) { text.textContent = err.message || t('pFail'); }
+        return;
+    }
     const kind = st.audio ? 'audio' : /\.(gif|webp)$/i.test(filename) ? 'photo' : 'video';
     if (!window.ReadableStream || (st.size && st.size > BLOB_MAX)) {
         text.textContent = t('pDone');

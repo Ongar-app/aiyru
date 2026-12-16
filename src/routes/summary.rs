@@ -6,6 +6,7 @@
 //! Модель можно сменить переменной ANTHROPIC_MODEL.
 //!
 //! POST /summary { "url": <baseUrl дорожки субтитров>, "lang": "kk"|"ru"|"en", "title": … }
+//! или { "text": <расшифровка, например распознанная речь>, "lang": …, "title": … }
 
 use axum::{
     http::{HeaderMap, StatusCode},
@@ -31,7 +32,10 @@ fn model() -> String {
 
 #[derive(Deserialize)]
 pub struct SummaryRequest {
-    url: String,
+    /// Дорожка субтитров YouTube.
+    url: Option<String>,
+    /// Или сразу текст: расшифровка, которую сделал распознаватель речи.
+    text: Option<String>,
     lang: Option<String>,
     title: Option<String>,
 }
@@ -81,14 +85,19 @@ pub async fn handler(headers: HeaderMap, Json(req): Json<SummaryRequest>) -> Res
     if !crate::plan::from_headers(&headers).premium {
         return fail(StatusCode::FORBIDDEN, "Краткий пересказ доступен в Премиуме.");
     }
-    let Some(url) = subtitles::track_url(&req.url) else {
-        return fail(StatusCode::BAD_REQUEST, "Неверная ссылка на субтитры.");
+    let transcript = match (req.text.filter(|t| !t.trim().is_empty()), req.url.as_deref()) {
+        (Some(text), _) => text,
+        (None, Some(u)) => {
+            let Some(url) = subtitles::track_url(u) else {
+                return fail(StatusCode::BAD_REQUEST, "Неверная ссылка на субтитры.");
+            };
+            match subtitles::fetch_cues(url, None).await {
+                Ok(c) => subtitles::to_text(&c),
+                Err((code, msg)) => return fail(code, msg),
+            }
+        }
+        (None, None) => return fail(StatusCode::BAD_REQUEST, "Нет текста для пересказа."),
     };
-    let cues = match subtitles::fetch_cues(url, None).await {
-        Ok(c) => c,
-        Err((code, msg)) => return fail(code, msg),
-    };
-    let transcript = subtitles::to_text(&cues);
     if transcript.chars().count() > MAX_TRANSCRIPT_CHARS {
         return fail(StatusCode::PAYLOAD_TOO_LARGE, "Видео слишком длинное для пересказа.");
     }

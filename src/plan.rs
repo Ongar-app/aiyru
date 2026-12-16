@@ -200,6 +200,8 @@ pub fn describe(plan: &Plan, client: &str) -> Value {
         "ai": crate::routes::summary::api_key().is_some(),
         // Какие голоса для озвучки перевода установлены (Piper).
         "dub": crate::routes::dub::available(),
+        // Можно ли получить текст из любого видео (распознавание речи).
+        "stt": crate::routes::stt::available(),
     })
 }
 

@@ -281,8 +281,8 @@
             box-shadow: 0 0 40px color-mix(in srgb, var(--violet) 30%, transparent); }
         .drop-ic { padding: 0 2px 0 10px; color: var(--muted); display: flex; flex: none; }
         .url-box { flex: 1 1 auto; min-width: 0; position: relative; display: flex; }
-        input[type=url] { flex: 1 1 auto; min-width: 0; padding: 13px 40px 13px 4px; font-size: 17px; border: 0; background: transparent; color: var(--ink); outline: none; }
-        input[type=url]::placeholder { color: var(--placeholder); }
+        #url { flex: 1 1 auto; min-width: 0; padding: 13px 40px 13px 4px; font-size: 17px; border: 0; background: transparent; color: var(--ink); outline: none; }
+        #url::placeholder { color: var(--placeholder); }
         .url-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; border: none; border-radius: 50%; background: transparent; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; display: none; align-items: center; justify-content: center; padding: 0; }
         .url-clear:hover { background: var(--glass-2); color: var(--ink); }
         .url-clear.on { display: flex; }
@@ -403,6 +403,12 @@
         .fx-row label:has(input:focus-visible) { outline: 2px solid var(--cyan); }
         .fx-ic { font-size: 20px; }
         .sub-burn { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
+        .fx-lang { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-weight: 600; }
+        .fx-lang[hidden], .fx-row label[hidden] { display: none; }
+        .tx-box { margin-top: 10px; text-align: left; }
+        .tx-text { max-height: 260px; overflow: auto; white-space: pre-line; margin: 8px 0; padding: 10px 12px; border-radius: 12px; background: var(--field-solid); color: var(--ink); font-size: 15px; line-height: 1.5; }
+        .tx-box .options { gap: 8px; }
+        .tx-box .btn { padding: 7px 14px; font-size: 15px; }
         .subs-box { margin-top: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--glass); }
         .subs-box .options { margin-top: 8px; align-items: center; }
         .subs-box .btn { padding: 7px 14px; font-size: 15px; }
@@ -432,7 +438,7 @@
         .paste-btn:hover { background: color-mix(in srgb, var(--violet) 20%, transparent); }
         .paste-btn[hidden] { display: none; }
         .drop .url-clear { position: static; transform: none; flex: none; }
-        input[type=url] { padding-right: 4px; }
+        #url { padding-right: 4px; }
         .go-big { width: 100%; margin-top: 12px; padding: 17px; font-size: 18px; border-radius: 18px; }
         .btn-main.off { background: var(--off-bg); color: var(--off-ink); box-shadow: none; }
         .btn-main.off::before { display: none; }
@@ -688,7 +694,16 @@
                                             <label><input type="radio" name="fx" value="gif"><span class="fx-ic">🎞️</span>GIF</label>
                                             <label><input type="radio" name="fx" value="sticker_tg"><span class="fx-ic">✈️</span><span data-i18n="fxTg"></span></label>
                                             <label><input type="radio" name="fx" value="sticker_wa"><span class="fx-ic">💬</span><span data-i18n="fxWa"></span></label>
+                                            <label id="fx-tr" hidden><input type="radio" name="fx" value="transcript"><span class="fx-ic">📝</span><span data-i18n="fxText"></span></label>
                                         </div>
+                                        <label class="fx-lang" id="fx-lang-box" hidden><span data-i18n="fxLang"></span>
+                                            <select id="fx-lang">
+                                                <option value="" data-i18n="fxLangAuto"></option>
+                                                <option value="kk">Қазақша</option>
+                                                <option value="ru">Русский</option>
+                                                <option value="en">English</option>
+                                            </select>
+                                        </label>
                                         <p class="meta" data-i18n="fxHint"></p>
                                         <p class="meta edit-note" id="fx-note"></p>
                                     </details>

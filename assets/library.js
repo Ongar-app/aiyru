@@ -506,7 +506,7 @@ async function fetchVideo(link, mode, quality, signal, onText) {
     }
     // «Сделать из видео» (9:16, GIF, стикер) тоже ко всем видео; субтитры у каждого свои, их не трогаем.
     const fx = FFMPEG && plan.kind === 'video' ? currentFx() : null;
-    if (fx && fx.kind) {
+    if (fx && fx.kind && fx.kind !== 'transcript') {
         if (!plan.job) plan.job = { video: plan.direct, whole: mode !== 'mute' };
         plan.job.effect = { kind: fx.kind };
         plan.filename = fxName(plan.filename, { kind: fx.kind });
