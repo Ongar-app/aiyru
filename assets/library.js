@@ -466,7 +466,7 @@ function downloadPlan(data, mode) {
 async function jobBlob(job, signal, onText) {
     const res = await fetch('/merge/start', { method: 'POST', headers: planHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(job), signal });
     const data = await res.json();
-    if (!data.id) throw new Error(data.error || t('pCantStart'));
+    if (!data.id) throw new Error(srv(data.error) || t('pCantStart'));
     while (true) {
         await new Promise(r => setTimeout(r, 1000));
         if (signal.aborted) throw new DOMException('aborted', 'AbortError');
@@ -479,7 +479,7 @@ async function jobBlob(job, signal, onText) {
             const f = await fetch('/merge/file?id=' + data.id, { signal });
             if (!f.ok) throw new Error(t('pFail'));
             return await f.blob();
-        } else throw new Error(st.error || t('pFail'));
+        } else throw new Error(srv(st.error) || t('pFail'));
     }
 }
 
@@ -664,7 +664,7 @@ function subsPanel(data) {
         const q = '/subtitles?url=' + encodeURIComponent(tr.url) + '&fmt=' + fmt + (tl ? '&tlang=' + tl : '') +
             '&name=' + encodeURIComponent((data.filename || 'subtitles').replace(/\.[^.]+$/, ''));
         const res = await fetch(q, { headers: planHeaders() });
-        if (!res.ok) throw new Error((await res.text()) || t('pFail'));
+        if (!res.ok) throw new Error(srv(await res.text()) || t('pFail'));
         return { blob: await res.blob(), tl, tr };
     };
     $('sub-dl').onclick = async () => {
@@ -694,7 +694,7 @@ function subsPanel(data) {
             });
             let r = {};
             try { r = await res.json(); } catch (_) {}
-            if (!res.ok || !r.summary) throw new Error(r.error || t('pFail'));
+            if (!res.ok || !r.summary) throw new Error(srv(r.error) || t('pFail'));
             out.innerHTML = '<b>✨ ' + esc(t('aiTitle')) + '</b><div style="white-space:pre-line;margin-top:6px">' + esc(r.summary) + '</div>' +
                 '<p class="meta" style="margin:8px 0 0">' + esc(t('aiNote')) + ' <button type="button" class="btn btn-plain" id="sub-ai-copy" style="padding:4px 10px;font-size:14px">' + esc(t('aiCopy')) + '</button></p>';
             out.hidden = false;

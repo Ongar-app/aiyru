@@ -237,7 +237,7 @@ const Montage = (() => {
             });
             const d = await res.json();
             // Причина на языке страницы: сервер пишет её по-русски, но присылает и код.
-            if (d.status !== 'ok') throw new Error((d.code === 'error.montage.no_video' ? mt('noVideo') : d.code && t('err')[d.code]) || d.error || mt('failed'));
+            if (d.status !== 'ok') throw new Error((d.code === 'error.montage.no_video' ? mt('noVideo') : d.code && t('err')[d.code]) || srv(d.error) || mt('failed'));
             info[c.id] = { preview: d.preview, silent: d.previewSilent, frames: d.frames };
             if (d.title && !c.title) c.title = d.title;
             if (d.duration) c.duration = d.duration;
@@ -652,7 +652,7 @@ const Montage = (() => {
         xhr.onload = () => {
             let d = {};
             try { d = JSON.parse(xhr.responseText); } catch (_) {}
-            if (!d.id) { box.classList.add('mt-err'); box.textContent = d.error || mt('failed'); return; }
+            if (!d.id) { box.classList.add('mt-err'); box.textContent = srv(d.error) || mt('failed'); return; }
             logoUrl = URL.createObjectURL(file);
             S.logo = { file: d.id, name: file.name, pos: (S.logo && S.logo.pos) || 'tr', size: 0.18, opacity: 0.9 };
             save(); draw();
@@ -688,7 +688,7 @@ const Montage = (() => {
         xhr.onload = () => {
             let d = {};
             try { d = JSON.parse(xhr.responseText); } catch (_) {}
-            if (!d.id) { box.classList.add('mt-err'); box.textContent = d.error || mt('failed'); return; }
+            if (!d.id) { box.classList.add('mt-err'); box.textContent = srv(d.error) || mt('failed'); return; }
             const x = { id: uid(), file: d.id, name: file.name, fileDur: d.duration || null, at: addAt != null ? addAt : 0, from: 0, dur: null, volume: 0.6, loop: false };
             addAt = null;
             sndUrl[x.id] = URL.createObjectURL(file);
@@ -705,7 +705,7 @@ const Montage = (() => {
         btn.disabled = true;
         try {
             const res = await fetch('/montage/say', { method: 'POST', headers: planHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ text: v.text, voice: v.voice }) });
-            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || mt('failed'));
+            if (!res.ok) throw new Error(srv((await res.json().catch(() => ({}))).error) || mt('failed'));
             if (sayAudio) sayAudio.pause();
             sayAudio = new Audio(URL.createObjectURL(await res.blob()));
             sayAudio.play();
@@ -905,7 +905,7 @@ const Montage = (() => {
         try {
             const res = await fetch('/montage/start', { method: 'POST', headers: planHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify(body) });
             const d = await res.json().catch(() => ({}));
-            if (!d.id) throw new Error(d.error || t('pServerErr', res.status));
+            if (!d.id) throw new Error(srv(d.error) || t('pServerErr', res.status));
             id = d.id;
         } catch (err) {
             box.classList.add('failed');
@@ -942,7 +942,7 @@ const Montage = (() => {
             } else {
                 b2.classList.remove('busy');
                 live.classList.add('failed');
-                t2.textContent = st.error || mt('failed');
+                t2.textContent = srv(st.error) || mt('failed');
                 // Загруженный звук устарел: помечаем его, чтобы загрузить снова.
                 const gone = /Звук (\d+) больше не хранится/.exec(st.error || '');
                 if (gone && S.sounds[gone[1] - 1]) { S.sounds[gone[1] - 1].gone = true; save(); }
