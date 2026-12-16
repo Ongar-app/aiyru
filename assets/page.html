@@ -261,6 +261,8 @@
         .side-nav { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 4px; }
         .side-nav-top { margin: 0 0 18px; padding: 0 0 14px; border-top: 0; border-bottom: 1px solid var(--line-2); }
         .side-nav a { text-decoration: none; color: var(--ink); font-weight: 500; padding: 8px 10px; border-radius: 10px; }
+        .side-foot { display: none; margin: 16px 0 0; font-size: 12px; }
+        .side-foot a { color: var(--muted); text-decoration: none; }
         .side-nav a:hover, .side-nav a.on { background: var(--glass-2); }
 
         /* ---------- основная часть ---------- */
@@ -620,6 +622,8 @@
             .tabbar { display: flex; position: fixed; z-index: 45; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); gap: 4px; padding: 6px; border-radius: 26px;
                 background: var(--panel); border: 1px solid var(--line-2); backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); box-shadow: 0 16px 40px var(--shadow-c); }
             .side { width: min(86vw, var(--side-w)); }
+            .side-nav .src-link { display: none; }
+            .side-foot { display: block; }
         }
 
         /* ---------- внутри Telegram ---------- */
@@ -693,11 +697,13 @@
                     <a href="/montage" data-nav="montage" data-i18n="navMontage"></a>
                     <a href="/premium" data-nav="premium" data-i18n="navPremium"></a>
                     <a href="/rightholders" data-nav="rights" data-i18n="navRights"></a>
-                    <a href="https://github.com/Ongar-app/aiyru" target="_blank" rel="noopener" data-i18n="navSource"></a>
+                    <a class="src-link" href="https://github.com/Ongar-app/aiyru" target="_blank" rel="noopener" data-i18n="navSource"></a>
                 </nav>
                 <h2 data-i18n="services"></h2>
                 <div class="count"><span data-i18n="servicesCount"></span> {{COUNT}}</div>
                 <ul class="services">{{SERVICES}}</ul>
+                <!-- На телефоне ссылка на код (AGPL) — мелкой строкой внизу панели, а не пунктом меню. -->
+                <p class="side-foot"><a href="https://github.com/Ongar-app/aiyru" target="_blank" rel="noopener"><span data-i18n="navSource"></span> · AGPL-3.0</a></p>
             </div>
         </aside>
         <div class="scrim" id="scrim"></div>
