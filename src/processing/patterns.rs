@@ -62,6 +62,10 @@ pub fn testers() -> HashMap<&'static str, Box<dyn Fn(&HashMap<String, String>) -
             || (p.get("username").map_or(false, |v| v.len() <= 30) && p.get("storyId").map_or(false, |v| v.len() <= 24))
     }));
 
+    map.insert("threads", Box::new(|p| {
+        p.get("postId").map_or(false, |v| v.len() <= 48) || p.get("shareId").map_or(false, |v| v.len() <= 32)
+    }));
+
     map.insert("tiktok", Box::new(|p| {
         p.get("postId").map_or(false, |v| v.len() <= 21) || p.get("shortLink").map_or(false, |v| v.len() <= 21)
     }));

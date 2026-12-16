@@ -173,6 +173,12 @@ pub async fn process_request(
             pattern_match.contains_key("storyId"),
             is_audio_only,
         ).await),
+        "threads" => Ok(services::threads::threads_handler(
+            pattern_match.get("postId").map(|s| s.as_str()),
+            pattern_match.get("user").map(|s| s.as_str()),
+            pattern_match.get("shareId").map(|s| s.as_str()),
+            is_audio_only,
+        ).await),
         "tiktok" => Ok(services::tiktok::tiktok_handler(
             pattern_match.get("postId").map(|s| s.as_str()),
             pattern_match.get("shortLink").map(|s| s.as_str()),

@@ -13,6 +13,7 @@ pub mod rutube;
 pub mod snapchat;
 pub mod soundcloud;
 pub mod streamable;
+pub mod threads;
 pub mod tiktok;
 pub mod tumblr;
 pub mod twitch;

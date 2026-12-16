@@ -102,6 +102,8 @@ pub fn extract(url: &str) -> Option<ParsedUrl> {
         extract_facebook(host, &parsed, &segments).map(|pm| ("facebook", pm))
     } else if host == "instagram.com" || host == "ddinstagram.com" || host == "m.instagram.com" {
         extract_instagram(&segments).map(|pm| ("instagram", pm))
+    } else if matches!(host, "threads.com" | "threads.net") {
+        extract_threads(&segments).map(|pm| ("threads", pm))
     } else if host == "tiktok.com" || host.ends_with(".tiktok.com") {
         extract_tiktok(host, &segments).map(|pm| ("tiktok", pm))
     } else if is_vk_host(host) {
@@ -352,6 +354,23 @@ fn extract_instagram(seg: &[&str]) -> Option<HashMap<String, String>> {
     }
 }
 
+/// threads.com/@user/post/CODE (и threads.net), /t/CODE, /share/ID.
+fn extract_threads(seg: &[&str]) -> Option<HashMap<String, String>> {
+    match seg {
+        [user, "post", code, ..] if user.starts_with('@') && is_code(code) => {
+            let mut pm = one("postId", code);
+            let name = &user[1..];
+            if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_') {
+                pm.insert("user".into(), name.to_string());
+            }
+            Some(pm)
+        }
+        ["t", code, ..] if is_code(code) => Some(one("postId", code)),
+        ["share", id, ..] if is_code(id) => Some(one("shareId", id)),
+        _ => None,
+    }
+}
+
 /// tiktok.com/@user/video/ID, /@user/photo/ID, /v/ID.html, /t/SHORT, vt.tiktok.com/SHORT.
 fn extract_tiktok(host: &str, seg: &[&str]) -> Option<HashMap<String, String>> {
     let numeric = |s: &str| !s.is_empty() && s.len() <= 21 && s.chars().all(|c| c.is_ascii_digit());
@@ -567,6 +586,21 @@ mod tests {
         assert_eq!(get("https://www.instagram.com/share/reel/BAx9z/", "shareId").1, "BAx9z");
         assert_eq!(get("https://www.instagram.com/stories/some.user/3456/", "storyId").1, "3456");
         assert!(extract("https://www.instagram.com/someone/").is_none());
+    }
+
+    #[test]
+    fn threads_links() {
+        for u in [
+            "https://www.threads.net/@some.user/post/DAbc123_-x",
+            "https://www.threads.com/@some.user/post/DAbc123_-x/?xmt=AQF",
+            "https://threads.com/@some.user/post/DAbc123_-x/media",
+            "https://www.threads.net/t/DAbc123_-x/",
+        ] {
+            assert_eq!(get(u, "postId"), ("threads".into(), "DAbc123_-x".into()), "{}", u);
+        }
+        assert_eq!(get("https://www.threads.com/@some.user/post/DAbc123_-x", "user").1, "some.user");
+        assert_eq!(get("https://www.threads.com/share/AbC12x/", "shareId").1, "AbC12x");
+        assert!(extract("https://www.threads.com/@some.user").is_none());
     }
 
     #[test]

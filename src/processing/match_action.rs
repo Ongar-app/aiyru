@@ -118,7 +118,7 @@ pub fn match_action(input: MatchActionInput) -> Value {
                         ("tunnel", json!({ "type": "proxy" }))
                     }
                 }
-                "facebook" | "instagram" | "tumblr" | "pinterest" | "streamable" | "snapchat" | "twitch" => {
+                "facebook" | "instagram" | "threads" | "tumblr" | "pinterest" | "streamable" | "snapchat" | "twitch" => {
                     ("redirect", json!({ "url": urls }))
                 }
                 _ => ("tunnel", json!({ "type": "proxy" })),

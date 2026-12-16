@@ -14,6 +14,10 @@ The service needs the `API_URL` environment variable (the address the page is
 served at). `API_PORT` defaults to 9000. `ffmpeg` must be on `PATH` to join
 separate video and audio streams.
 
+Threads support is written from scratch (neither cobalt nor yt-dlp has it). Meta
+sometimes changes the GraphQL query number for Threads posts; set
+`THREADS_DOC_ID` in `.env` to override it without a new build.
+
 ## Server (Ubuntu)
 
 On a fresh Ubuntu 22.04/24.04 server (for example Oracle Cloud):
