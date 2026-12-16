@@ -1,4 +1,5 @@
-//! Обработка готового файла перед отдачей (Премиум): вырезать фрагмент,
+//! Обработка готового файла перед отдачей (Премиум): вырезать фрагмент
+//! или несколько фрагментов и склеить их (простой монтаж),
 //! перевести в mp3/m4a, сжать видео под WhatsApp и Telegram.
 //!
 //! Работает над файлом, который уже скачало и склеило задание /merge,
@@ -12,6 +13,17 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 /// Самый длинный фрагмент, который можно вырезать.
 const MAX_FRAGMENT: f64 = 3.0 * 3600.0;
+/// Сколько фрагментов можно склеить в один файл.
+pub const MAX_SEGMENTS: usize = 20;
+
+/// Один фрагмент для монтажа.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
+pub struct Segment {
+    /// Начало, секунды (пусто — с начала видео).
+    pub start: Option<f64>,
+    /// Конец, секунды (пусто — до конца видео).
+    pub end: Option<f64>,
+}
 
 #[derive(Debug, Clone, Deserialize, Default, PartialEq)]
 pub struct Edit {
@@ -21,6 +33,10 @@ pub struct Edit {
     pub end: Option<f64>,
     /// "mp3_320", "mp3_128", "m4a", "compress" или пусто.
     pub format: Option<String>,
+    /// Монтаж: несколько фрагментов, которые склеиваются по порядку.
+    /// Если задан, `start` и `end` не используются.
+    #[serde(default)]
+    pub segments: Option<Vec<Segment>>,
 }
 
 /// Что получится после обработки.
@@ -30,32 +46,62 @@ pub struct Output {
     pub audio_only: bool,
 }
 
+/// Проверяет одно «с … по …». Ноль и пусто — «с начала» / «до конца».
+fn check_range(start: Option<f64>, end: Option<f64>) -> Result<(Option<f64>, Option<f64>), &'static str> {
+    let start = start.filter(|s| *s > 0.0);
+    let end = end.filter(|e| *e > 0.0);
+    if start.map_or(false, |s| !s.is_finite()) || end.map_or(false, |e| !e.is_finite()) {
+        return Err("Неверное время фрагмента.");
+    }
+    if let (Some(s), Some(e)) = (start, end) {
+        if e <= s {
+            return Err("Конец фрагмента должен быть позже начала.");
+        }
+        if e - s > MAX_FRAGMENT {
+            return Err("Фрагмент длиннее 3 часов.");
+        }
+    }
+    Ok((start, end))
+}
+
 impl Edit {
     /// Проверяет значения. Пустая обработка (ничего не выбрано) — None.
     pub fn validated(self) -> Result<Option<Edit>, &'static str> {
-        let start = self.start.filter(|s| *s > 0.0);
-        let end = self.end.filter(|e| *e > 0.0);
-        if start.map_or(false, |s| !s.is_finite()) || end.map_or(false, |e| !e.is_finite()) {
-            return Err("Неверное время фрагмента.");
+        let (mut start, mut end) = check_range(self.start, self.end)?;
+        let mut segments = match self.segments {
+            Some(list) if list.len() > MAX_SEGMENTS => return Err("Слишком много фрагментов: не больше 20."),
+            Some(list) => list
+                .into_iter()
+                .map(|g| check_range(g.start, g.end).map(|(start, end)| Segment { start, end }))
+                .collect::<Result<Vec<_>, _>>()?,
+            None => Vec::new(),
+        };
+        // Из пустых строк фрагментов ничего не вырезается.
+        segments.retain(|g| g.start.is_some() || g.end.is_some());
+        let total: f64 = segments.iter().map(|g| g.end.unwrap_or(0.0) - g.start.unwrap_or(0.0)).sum();
+        if total > MAX_FRAGMENT {
+            return Err("Фрагменты вместе длиннее 3 часов.");
         }
-        if let (Some(s), Some(e)) = (start, end) {
-            if e <= s {
-                return Err("Конец фрагмента должен быть позже начала.");
-            }
-            if e - s > MAX_FRAGMENT {
-                return Err("Фрагмент длиннее 3 часов.");
-            }
+        // Один фрагмент — обычная обрезка.
+        if segments.len() == 1 {
+            start = segments[0].start;
+            end = segments[0].end;
+            segments.clear();
+        } else if !segments.is_empty() {
+            start = None;
+            end = None;
         }
+        let segments = if segments.is_empty() { None } else { Some(segments) };
         let format = self.format.filter(|f| !f.is_empty() && f != "none");
         if let Some(f) = &format {
             if !matches!(f.as_str(), "mp3_320" | "mp3_128" | "m4a" | "compress") {
                 return Err("Неизвестный формат.");
             }
         }
-        if start.is_none() && end.is_none() && format.is_none() {
+        if start.is_none() && end.is_none() && format.is_none() && segments.is_none() {
             return Ok(None);
         }
-        Ok(Some(Edit { start, end, format }))
+        Ok(Some(Edit { start, end, format, segments }))
     }
 
     pub fn output(&self, audio_only: bool) -> Output {
@@ -72,32 +118,110 @@ impl Edit {
         self.start.map(|s| vec!["-ss".to_string(), format!("{s:.3}")]).unwrap_or_default()
     }
 
+    /// Фильтр масштаба (если нужен) и кодеки для результата.
+    fn codecs(&self, audio_only: bool) -> (Option<&'static str>, &'static [&'static str]) {
+        match self.format.as_deref() {
+            Some("mp3_320") => (None, &["-c:a", "libmp3lame", "-b:a", "320k"]),
+            Some("mp3_128") => (None, &["-c:a", "libmp3lame", "-b:a", "128k"]),
+            Some("m4a") => (None, &["-c:a", "aac", "-b:a", "192k"]),
+            // Не больше 720p, H.264 и AAC: так файл открывается везде и весит в разы меньше.
+            Some("compress") if !audio_only => (
+                Some("scale=-2:'min(720,ih)'"),
+                &["-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p",
+                  "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart"],
+            ),
+            Some("compress") => (None, &["-c:a", "aac", "-b:a", "96k"]),
+            // Только фрагмент: перекодируем, чтобы он начинался точно с выбранной секунды.
+            _ if audio_only => (None, &["-c:a", "aac", "-b:a", "192k"]),
+            _ => (None, &["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+                          "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"]),
+        }
+    }
+
     /// Аргументы ffmpeg после входного файла.
     fn args(&self, audio_only: bool) -> Vec<String> {
         let mut a: Vec<String> = Vec::new();
         if let Some(e) = self.end {
             a.extend(["-t".into(), format!("{:.3}", e - self.start.unwrap_or(0.0))]);
         }
-        let mut push = |xs: &[&str]| a.extend(xs.iter().map(|x| x.to_string()));
-        match self.format.as_deref() {
-            Some("mp3_320") => push(&["-vn", "-c:a", "libmp3lame", "-b:a", "320k"]),
-            Some("mp3_128") => push(&["-vn", "-c:a", "libmp3lame", "-b:a", "128k"]),
-            Some("m4a") => push(&["-vn", "-c:a", "aac", "-b:a", "192k"]),
-            // Не больше 720p, H.264 и AAC: так файл открывается везде и весит в разы меньше.
-            Some("compress") if !audio_only => push(&[
-                "-vf", "scale=-2:'min(720,ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "28",
-                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
-            ]),
-            Some("compress") => push(&["-vn", "-c:a", "aac", "-b:a", "96k"]),
-            // Только фрагмент: перекодируем, чтобы он начинался точно с выбранной секунды.
-            _ if audio_only => push(&["-vn", "-c:a", "aac", "-b:a", "192k"]),
-            _ => push(&[
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-                "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart",
-            ]),
+        if self.output(audio_only).audio_only {
+            a.push("-vn".into());
         }
+        let (vf, codecs) = self.codecs(audio_only);
+        if let Some(vf) = vf {
+            a.extend(["-vf".into(), vf.into()]);
+        }
+        a.extend(codecs.iter().map(|x| x.to_string()));
         a
     }
+
+    /// Монтаж: каждый фрагмент — отдельный вход того же файла (с быстрой перемоткой),
+    /// потом фильтр concat склеивает их по порядку. `has_audio` — есть ли в файле звук.
+    fn montage_args(&self, input: &Path, audio_only: bool, has_audio: bool) -> Vec<std::ffi::OsString> {
+        let segments = self.segments.as_deref().unwrap_or_default();
+        let mut a: Vec<std::ffi::OsString> = Vec::new();
+        for g in segments {
+            if let Some(s) = g.start {
+                a.extend(["-ss".into(), format!("{s:.3}").into()]);
+            }
+            if let Some(e) = g.end {
+                a.extend(["-t".into(), format!("{:.3}", e - g.start.unwrap_or(0.0)).into()]);
+            }
+            a.extend(["-i".into(), input.as_os_str().to_owned()]);
+        }
+        let video = !self.output(audio_only).audio_only;
+        let audio = has_audio || !video;
+        let (vf, codecs) = self.codecs(audio_only);
+        a.extend(["-filter_complex".into(), concat_graph(segments.len(), video, audio, vf).into()]);
+        if video {
+            a.extend(["-map".into(), "[v]".into()]);
+        }
+        if audio {
+            a.extend(["-map".into(), "[a]".into()]);
+        }
+        a.extend(codecs.iter().map(|x| x.into()));
+        a
+    }
+}
+
+/// Граф ffmpeg, который склеивает входы 0..n по порядку в [v] и [a].
+fn concat_graph(n: usize, video: bool, audio: bool, vf: Option<&str>) -> String {
+    let mut g = String::new();
+    for i in 0..n {
+        if video {
+            g.push_str(&format!("[{i}:v:0]"));
+        }
+        if audio {
+            g.push_str(&format!("[{i}:a:0]"));
+        }
+    }
+    let vout = if vf.is_some() { "[vc]" } else { "[v]" };
+    g.push_str(&format!(
+        "concat=n={n}:v={}:a={}{}{}",
+        video as u8,
+        audio as u8,
+        if video { vout } else { "" },
+        if audio { "[a]" } else { "" }
+    ));
+    if let (true, Some(vf)) = (video, vf) {
+        g.push_str(&format!(";[vc]{vf}[v]"));
+    }
+    g
+}
+
+/// Есть ли в файле звуковая дорожка (ffmpeg печатает список дорожек).
+async fn has_audio(input: &Path) -> bool {
+    let out = tokio::process::Command::new(super::merge::ffmpeg_path())
+        .arg("-hide_banner")
+        .arg("-i")
+        .arg(input)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .kill_on_drop(true)
+        .output()
+        .await;
+    // Без выходного файла ffmpeg завершается с ошибкой, но дорожки уже перечислены.
+    out.map(|o| String::from_utf8_lossy(&o.stderr).contains("Audio:")).unwrap_or(true)
 }
 
 /// Имя файла с новым расширением.
@@ -109,12 +233,14 @@ pub fn rename(filename: &str, ext: &str) -> String {
 /// Запускает ffmpeg. В `progress` пишет, сколько миллисекунд уже обработано.
 pub async fn run(input: &Path, output: &Path, edit: &Edit, audio_only: bool, progress: Arc<AtomicU64>) -> Result<(), String> {
     let mut cmd = tokio::process::Command::new(super::merge::ffmpeg_path());
-    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-nostats", "-progress", "pipe:1"])
-        .args(edit.input_args())
-        .arg("-i")
-        .arg(input)
-        .args(edit.args(audio_only))
-        .arg(output)
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-nostats", "-progress", "pipe:1"]);
+    if edit.segments.is_some() {
+        let audio = audio_only || has_audio(input).await;
+        cmd.args(edit.montage_args(input, audio_only, audio));
+    } else {
+        cmd.args(edit.input_args()).arg("-i").arg(input).args(edit.args(audio_only));
+    }
+    cmd.arg(output)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true);
@@ -144,7 +270,42 @@ mod tests {
     use super::*;
 
     fn e(start: Option<f64>, end: Option<f64>, format: Option<&str>) -> Edit {
-        Edit { start, end, format: format.map(str::to_string) }
+        Edit { start, end, format: format.map(str::to_string), segments: None }
+    }
+
+    fn seg(start: f64, end: f64) -> Segment {
+        Segment { start: Some(start), end: Some(end) }
+    }
+
+    fn montage(segs: Vec<Segment>, format: Option<&str>) -> Edit {
+        Edit { segments: Some(segs), ..e(None, None, format) }
+    }
+
+    #[test]
+    fn validates_montage() {
+        // Два фрагмента остаются монтажом.
+        let m = montage(vec![seg(1.0, 2.0), seg(5.0, 6.0)], None).validated().unwrap().unwrap();
+        assert_eq!(m.segments.as_ref().unwrap().len(), 2);
+        assert_eq!(m.start, None);
+        // Один фрагмент — обычная обрезка.
+        let one = montage(vec![seg(3.0, 4.0), Segment { start: None, end: None }], None).validated().unwrap().unwrap();
+        assert_eq!((one.start, one.end, one.segments), (Some(3.0), Some(4.0), None));
+        // Пустые строки — ничего не выбрано.
+        assert_eq!(montage(vec![Segment { start: None, end: None }], None).validated(), Ok(None));
+        assert!(montage(vec![seg(1.0, 2.0), seg(6.0, 5.0)], None).validated().is_err());
+        assert!(montage(vec![seg(1.0, 2.0); MAX_SEGMENTS + 1], None).validated().is_err());
+        assert!(montage(vec![seg(0.0, 7200.0), seg(7200.0, 14400.0)], None).validated().is_err());
+    }
+
+    #[test]
+    fn concat_graphs() {
+        assert_eq!(concat_graph(2, true, true, None), "[0:v:0][0:a:0][1:v:0][1:a:0]concat=n=2:v=1:a=1[v][a]");
+        assert_eq!(concat_graph(2, false, true, None), "[0:a:0][1:a:0]concat=n=2:v=0:a=1[a]");
+        assert_eq!(concat_graph(2, true, false, None), "[0:v:0][1:v:0]concat=n=2:v=1:a=0[v]");
+        assert_eq!(
+            concat_graph(2, true, true, Some("scale=-2:'min(720,ih)'")),
+            "[0:v:0][0:a:0][1:v:0][1:a:0]concat=n=2:v=1:a=1[vc][a];[vc]scale=-2:'min(720,ih)'[v]"
+        );
     }
 
     #[test]
@@ -187,6 +348,9 @@ mod tests {
                 (e(Some(1.0), Some(2.5), Some("mp3_320")), true),
                 (e(Some(1.0), None, None), false),
                 (e(None, None, Some("compress")), false),
+                (montage(vec![seg(0.5, 1.5), seg(3.0, 4.0)], None), false),
+                (montage(vec![seg(0.5, 1.5), seg(2.0, 3.0)], Some("compress")), false),
+                (montage(vec![seg(0.5, 1.5), seg(2.0, 3.0)], Some("mp3_128")), true),
             ] {
                 let out = edit.output(false);
                 assert_eq!(out.audio_only, audio);
@@ -195,6 +359,27 @@ mod tests {
                 run(&src, &dst, &edit, false, progress.clone()).await.unwrap();
                 assert!(std::fs::metadata(&dst).unwrap().len() > 1000, "{edit:?}");
                 assert!(progress.load(Ordering::Relaxed) > 0);
+                if edit.segments.is_some() {
+                    // Два фрагмента по секунде — около двух секунд.
+                    let ms = progress.load(Ordering::Relaxed);
+                    assert!((1700..=2400).contains(&ms), "{edit:?}: {ms} мс");
+                }
+            }
+            // Видео без звука тоже склеивается.
+            let mute = dir.join("mute.mp4");
+            let made = std::process::Command::new(crate::routes::merge::ffmpeg_path())
+                .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=duration=3:size=160x120:rate=10", "-c:v", "libx264"])
+                .arg(&mute)
+                .status()
+                .map(|s| s.success())
+                .unwrap_or(false);
+            if made {
+                assert!(!has_audio(&mute).await);
+                assert!(has_audio(&src).await);
+                let dst = dir.join("mute-out.mp4");
+                let edit = montage(vec![seg(0.0, 1.0), seg(2.0, 3.0)], None);
+                run(&mute, &dst, &edit, false, Arc::new(AtomicU64::new(0))).await.unwrap();
+                assert!(std::fs::metadata(&dst).unwrap().len() > 1000);
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
