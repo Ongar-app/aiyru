@@ -1,5 +1,6 @@
 //! «Сделать из видео» (Премиум): GIF, стикеры для Telegram и WhatsApp,
-//! вертикальное видео 9:16 для Reels, Shorts и TikTok, вшитые субтитры.
+//! вертикальное видео 9:16 для Reels, Shorts и TikTok, вшитые субтитры,
+//! озвучка перевода голосом Piper (см. dub.rs).
 //!
 //! Работает после склейки и обрезки, над тем же файлом во временной папке
 //! задания, поэтому на сервере ничего не задерживается.
@@ -10,7 +11,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::subtitles;
+use super::{dub, subtitles};
+
+fn yes() -> bool {
+    true
+}
 
 /// Самый длинный GIF, секунды: дальше файл становится огромным.
 const GIF_MAX: f64 = 15.0;
@@ -25,14 +30,19 @@ pub struct Subs {
     pub url: String,
     /// Перевести на этот язык (kk, ru, en…).
     pub tlang: Option<String>,
+    /// Вшить в картинку. false — субтитры нужны только для озвучки.
+    #[serde(default = "yes")]
+    pub burn: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default, PartialEq)]
 pub struct Effect {
     /// "gif", "sticker_tg", "sticker_wa", "vertical", "vertical_blur" или пусто.
     pub kind: Option<String>,
-    /// Вшить субтитры в картинку.
+    /// Субтитры: вшить в картинку и/или озвучить.
     pub subs: Option<Subs>,
+    /// Озвучить субтитры этим голосом: kk_f, kk_m, ru_f, ru_m.
+    pub dub: Option<String>,
 }
 
 /// Что получится после обработки.
@@ -61,17 +71,36 @@ impl Effect {
                         return Err("Неверный язык перевода.");
                     }
                 }
-                Some(Subs { url: s.url, tlang })
+                Some(Subs { url: s.url, tlang, burn: s.burn })
             }
             _ => None,
         };
-        if subs.is_some() && matches!(kind.as_deref(), Some("sticker_tg" | "sticker_wa")) {
-            return Err("На стикер субтитры не вшиваются.");
+        let dub = self.dub.filter(|d| !d.is_empty() && d != "none");
+        if let Some(d) = &dub {
+            if !dub::known(d) {
+                return Err("Неизвестный голос.");
+            }
+            if subs.is_none() {
+                return Err("Для озвучки выберите субтитры.");
+            }
+        }
+        // Субтитры, которые не вшиваются и не озвучиваются, не нужны.
+        let subs = subs.filter(|s| s.burn || dub.is_some());
+        if matches!(kind.as_deref(), Some("sticker_tg" | "sticker_wa")) {
+            if subs.as_ref().map_or(false, |s| s.burn) {
+                return Err("На стикер субтитры не вшиваются.");
+            }
+            if dub.is_some() {
+                return Err("Стикеры без звука: озвучка к ним не добавляется.");
+            }
+        }
+        if dub.is_some() && kind.as_deref() == Some("gif") {
+            return Err("GIF без звука: озвучка к нему не добавляется.");
         }
         if kind.is_none() && subs.is_none() {
             return Ok(None);
         }
-        Ok(Some(Effect { kind, subs }))
+        Ok(Some(Effect { kind, subs, dub }))
     }
 
     pub fn output(&self) -> Output {
@@ -95,7 +124,7 @@ impl Effect {
 
     /// Фильтр субтитров: файл subs.srt лежит в папке, где запускается ffmpeg.
     fn subs_filter(&self) -> Option<String> {
-        self.subs.as_ref()?;
+        self.subs.as_ref().filter(|s| s.burn)?;
         // Размер — в долях высоты кадра (у SRT высота считается равной 288):
         // на вертикальном видео строка уже, поэтому шрифт меньше и выше от края.
         let (size, margin) = match self.kind.as_deref() {
@@ -201,28 +230,50 @@ fn remap(cues: Vec<subtitles::Cue>, ranges: &[(u64, Option<u64>)]) -> Vec<subtit
 /// (чтобы субтитры совпали с речью). В `progress` пишет обработанные миллисекунды.
 pub async fn run(input: &Path, output: &Path, effect: &Effect, ranges: &[(u64, Option<u64>)], progress: Arc<AtomicU64>) -> Result<(), String> {
     let dir = input.parent().ok_or("нет папки")?;
+    let mut cues = Vec::new();
     if let Some(s) = &effect.subs {
         let url = subtitles::track_url(&s.url).ok_or("неверная ссылка на субтитры")?;
-        let cues = subtitles::fetch_cues(url, s.tlang.as_deref()).await.map_err(|(_, m)| m.to_string())?;
-        let cues = remap(cues, ranges);
+        cues = remap(subtitles::fetch_cues(url, s.tlang.as_deref()).await.map_err(|(_, m)| m.to_string())?, ranges);
         if cues.is_empty() {
             return Err("в этом фрагменте нет субтитров".into());
         }
+    }
+    // Сначала озвучка: голос поверх оригинала, картинка копируется как есть.
+    let mut input = input.to_path_buf();
+    if let Some(voice) = &effect.dub {
+        let track = dub::make_track(&cues, voice, dir).await.map_err(|e| format!("озвучка: {e}"))?;
+        let dubbed = dir.join("dubbed.mp4");
+        ffmpeg(dir, &[input.as_os_str(), track.as_os_str()], &dub::mix_args(), &dubbed, progress.clone()).await?;
+        let _ = tokio::fs::remove_file(&track).await;
+        if effect.kind.is_none() && !effect.subs.as_ref().map_or(false, |s| s.burn) {
+            return tokio::fs::rename(&dubbed, output).await.map_err(|e| e.to_string());
+        }
+        input = dubbed;
+    }
+    if effect.subs.as_ref().map_or(false, |s| s.burn) {
         tokio::fs::write(dir.join("subs.srt"), subtitles::to_srt(&cues)).await.map_err(|e| e.to_string())?;
     }
-    encode(input, output, effect, progress).await
+    encode(&input, output, effect, progress).await
 }
 
 /// Сам ffmpeg. Субтитры, если нужны, уже лежат рядом с входным файлом в subs.srt.
 async fn encode(input: &Path, output: &Path, effect: &Effect, progress: Arc<AtomicU64>) -> Result<(), String> {
     let dir = input.parent().ok_or("нет папки")?;
+    let res = ffmpeg(dir, &[input.as_os_str()], &effect.args(), output, progress).await;
+    let _ = tokio::fs::remove_file(dir.join("subs.srt")).await;
+    res
+}
+
+/// Запускает ffmpeg в папке задания: так фильтр субтитров находит subs.srt
+/// без сложного экранирования пути.
+async fn ffmpeg(dir: &Path, inputs: &[&std::ffi::OsStr], args: &[String], output: &Path, progress: Arc<AtomicU64>) -> Result<(), String> {
     progress.store(0, Ordering::Relaxed);
     let mut cmd = tokio::process::Command::new(super::merge::ffmpeg_path());
-    // Папка задания: так фильтр субтитров находит subs.srt без сложного экранирования пути.
-    cmd.current_dir(dir)
-        .args(["-hide_banner", "-loglevel", "error", "-y", "-nostats", "-progress", "pipe:1", "-i"])
-        .arg(input)
-        .args(effect.args())
+    cmd.current_dir(dir).args(["-hide_banner", "-loglevel", "error", "-y", "-nostats", "-progress", "pipe:1"]);
+    for i in inputs {
+        cmd.arg("-i").arg(i);
+    }
+    cmd.args(args)
         .arg(output)
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
@@ -240,7 +291,6 @@ async fn encode(input: &Path, output: &Path, effect: &Effect, progress: Arc<Atom
         }
     };
     let (_, out) = tokio::join!(reader, child.wait_with_output());
-    let _ = tokio::fs::remove_file(dir.join("subs.srt")).await;
     let out = out.map_err(|e| e.to_string())?;
     if out.status.success() {
         Ok(())
@@ -256,7 +306,8 @@ mod tests {
     fn fx(kind: Option<&str>, subs: Option<&str>) -> Effect {
         Effect {
             kind: kind.map(str::to_string),
-            subs: subs.map(|u| Subs { url: u.to_string(), tlang: Some("kk".into()) }),
+            subs: subs.map(|u| Subs { url: u.to_string(), tlang: Some("kk".into()), burn: true }),
+            dub: None,
         }
     }
     const TRACK: &str = "https://www.youtube.com/api/timedtext?v=x&lang=en";
@@ -271,6 +322,16 @@ mod tests {
         assert!(fx(Some("vertical"), Some(TRACK)).validated().unwrap().is_some());
         assert_eq!(fx(Some("gif"), None).validated().unwrap().unwrap().output().ext, "gif");
         assert_eq!(fx(None, Some(TRACK)).validated().unwrap().unwrap().output().ext, "mp4");
+        // Озвучка: нужны субтитры, а GIF и стикеры без звука.
+        let dubbed = |kind: Option<&str>, subs: Option<&str>| Effect { dub: Some("kk_f".into()), ..fx(kind, subs) };
+        assert!(dubbed(None, None).validated().is_err());
+        assert!(dubbed(Some("gif"), Some(TRACK)).validated().is_err());
+        assert!(Effect { dub: Some("xx".into()), ..fx(None, Some(TRACK)) }.validated().is_err());
+        let only_voice = Effect { subs: Some(Subs { url: TRACK.into(), tlang: None, burn: false }), ..dubbed(Some("vertical"), None) };
+        assert!(only_voice.validated().unwrap().unwrap().subs_filter().is_none());
+        // Субтитры без вшивания и без озвучки ничего не делают.
+        let idle = Effect { subs: Some(Subs { url: TRACK.into(), tlang: None, burn: false }), ..fx(None, None) };
+        assert_eq!(idle.validated(), Ok(None));
     }
 
     #[test]

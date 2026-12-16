@@ -388,31 +388,40 @@ function editChanged() {
 // Поля фрагментов добавляются на ходу, поэтому слушаем всю панель.
 $('edit-box').addEventListener('change', e => { if (e.target.matches('input, select')) editChanged(); });
 
-// ---------- «Сделать из видео»: GIF, стикеры, 9:16, вшитые субтитры (Премиум) ----------
-// Субтитры, которые надо вшить в картинку: { url, tlang, idx } или null.
+// ---------- «Сделать из видео»: GIF, стикеры, 9:16, субтитры в кадре, озвучка (Премиум) ----------
+// Что делать с субтитрами YouTube: { idx, url, tlang, burn, dub } или null.
 let burn = null;
 const FX_EXT = { gif: 'gif', sticker_tg: 'webm', sticker_wa: 'webp' };
 function currentFx() {
     const kind = ($('form').querySelector('input[name=fx]:checked') || {}).value || '';
     const mode = $('form').querySelector('input[name=mode]:checked').value;
+    const subs = burn && (burn.burn || burn.dub) ? burn : null;
     let note = '';
-    if (!kind && !burn) note = '';
+    if (!kind && !subs) note = '';
     else if (PLAN && !PLAN.premium) note = t('fxPremium');
     else if (mode === 'audio') note = t('fxAudio');
-    else if (burn && FX_EXT[kind] && kind !== 'gif') note = t('fxNoSubs');
+    else if (subs && subs.burn && FX_EXT[kind] && kind !== 'gif') note = t('fxNoSubs');
+    else if (subs && subs.dub && FX_EXT[kind]) note = t('fxNoDub');
+    else if (subs && subs.dub && mode === 'mute') note = t('fxDubMute');
     $('fx-note').textContent = note;
-    if (note || (!kind && !burn)) return null;
-    return { kind: kind || null, subs: burn ? { url: burn.url, tlang: burn.tlang || null } : null };
+    if (note || (!kind && !subs)) return null;
+    return {
+        kind: kind || null,
+        subs: subs ? { url: subs.url, tlang: subs.tlang || null, burn: !!subs.burn } : null,
+        dub: subs && subs.dub ? subs.dub : null,
+    };
 }
 function fxName(name, fx) {
     const base = name.replace(/\.[^.]+$/, '');
     if (FX_EXT[fx.kind]) return base + (fx.kind.startsWith('sticker') ? '.sticker.' : '.') + FX_EXT[fx.kind];
-    return base + (fx.kind ? '.9x16' : '') + (fx.subs ? '.' + (fx.subs.tlang || 'subs') : '') + '.mp4';
+    const lang = fx.subs && (fx.subs.tlang || (fx.dub ? fx.dub.slice(0, 2) : 'subs'));
+    return base + (fx.kind ? '.9x16' : '') + (lang ? '.' + lang : '') + (fx.dub ? '.voice' : '') + '.mp4';
 }
 function fxLabel(fx) {
     if (fx.kind === 'gif') return t('dlGif');
     if (fx.kind && fx.kind.startsWith('sticker')) return t('dlSticker');
     if (fx.kind) return t('dlVertical');
+    if (fx.dub) return t('dlDub');
     return t('dlSubs');
 }
 function drawFx() {
@@ -427,34 +436,57 @@ $('form').querySelectorAll('input[name=fx]').forEach(r => r.addEventListener('ch
     drawFx();
     redrawResult();
 }));
-// Галочка «Вшить в видео» в панели субтитров YouTube.
+// Язык, на котором будут субтитры: перевод или сама дорожка («ru-RU» → «ru»).
+function subsLang(tracks) {
+    const tr = tracks[Number($('sub-track').value)];
+    return ($('sub-tl').value || (tr && tr.lang) || '').toLowerCase().split('-')[0];
+}
+// «Вшить в видео» и «Озвучить» в панели субтитров YouTube.
 function wireBurn() {
     const box = $('subs-box');
     if (!box || !FFMPEG || !box.tracks) return;
+    const crown = isPremium() ? '' : ' 👑';
+    const voices = (PLAN && PLAN.dub) || [];
     box.querySelector('.options').insertAdjacentHTML('beforeend', '<label class="sub-burn"><input type="checkbox" id="sub-burn"> 🔥 ' +
-        esc(t('subBurn')) + (isPremium() ? '' : ' 👑') + '</label>');
+        esc(t('subBurn')) + crown + '</label>' +
+        (voices.length ? '<label class="sub-burn">🗣 <select id="sub-dub"><option value="">' + esc(t('dubNone')) + '</option>' +
+            '<option value="f">' + esc(t('dubF')) + crown + '</option><option value="m">' + esc(t('dubM')) + crown + '</option></select></label>' : ''));
+    const dubSel = $('sub-dub');
     if (burn && box.tracks[burn.idx] && box.tracks[burn.idx].url === burn.url) {
         $('sub-track').value = String(burn.idx);
         $('sub-track').onchange && $('sub-track').onchange();
         $('sub-tl').value = burn.tlang || '';
-        $('sub-burn').checked = true;
+        $('sub-burn').checked = !!burn.burn;
+        if (dubSel && burn.dub) dubSel.value = burn.dub.slice(-1);
     } else {
         burn = null;
     }
     const update = () => {
-        if ($('sub-burn').checked && !isPremium()) {
+        const wantDub = dubSel && dubSel.value;
+        if (($('sub-burn').checked || wantDub) && !isPremium()) {
             $('sub-burn').checked = false;
+            if (dubSel) dubSel.value = '';
             $('sub-msg').textContent = t('fxPremium');
             return;
         }
+        let dub = null;
+        if (wantDub) {
+            dub = subsLang(box.tracks) + '_' + dubSel.value;
+            if (!voices.includes(dub)) {
+                dub = null;
+                dubSel.value = '';
+                $('sub-msg').textContent = t('dubLang');
+            }
+        }
         const idx = Number($('sub-track').value);
-        burn = $('sub-burn').checked ? { idx, url: box.tracks[idx].url, tlang: $('sub-tl').value } : null;
+        const on = $('sub-burn').checked || dub;
+        burn = on ? { idx, url: box.tracks[idx].url, tlang: $('sub-tl').value, burn: $('sub-burn').checked, dub } : null;
         drawFx();
         redrawResult();
-        if (burn && $('sub-msg')) $('sub-msg').textContent = t('subBurnOn');
+        if (burn && $('sub-msg')) $('sub-msg').textContent = t(dub ? 'dubOn' : 'subBurnOn');
     };
-    ['sub-burn', 'sub-track', 'sub-tl'].forEach(id => $(id).addEventListener('change', () => {
-        if (id === 'sub-burn' || $('sub-burn').checked) update();
+    ['sub-burn', 'sub-dub', 'sub-track', 'sub-tl'].forEach(id => $(id) && $(id).addEventListener('change', () => {
+        if (id === 'sub-burn' || id === 'sub-dub' || burn) update();
     }));
 }
 
