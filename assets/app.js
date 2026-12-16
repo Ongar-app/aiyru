@@ -604,7 +604,7 @@ async function runJob(jb) {
             console.error('merge/start:', res.status, raw);
             throw new Error(t('pServerErr', res.status));
         }
-        if (!data.id) throw new Error(data.error || t('pCantStart'));
+        if (!data.id) throw new Error(srv(data.error) || t('pCantStart'));
         id = data.id;
     } catch (err) {
         text.textContent = err.message || t('serverDown');
@@ -643,7 +643,7 @@ async function runJob(jb) {
         } else {
             bar.classList.remove('busy');
             box.classList.add('failed');
-            text.textContent = st.error || t('pFail');
+            text.textContent = srv(st.error) || t('pFail');
             jb.disabled = false;
             return;
         }
@@ -701,7 +701,7 @@ async function showTranscript(id, filename, text) {
                 });
                 let d = {};
                 try { d = await r.json(); } catch (_) {}
-                if (!r.ok || !d.summary) throw new Error(d.error || t('pFail'));
+                if (!r.ok || !d.summary) throw new Error(srv(d.error) || t('pFail'));
                 const out = box.querySelector('.tx-ai');
                 out.innerHTML = '<b>✨ ' + esc(t('aiTitle')) + '</b><div style="white-space:pre-line;margin-top:6px">' + esc(d.summary) + '</div>';
                 out.hidden = false;
@@ -940,14 +940,24 @@ function serviceOf(link) {
 }
 // Первая ссылка из текста: приложения при «Поделиться» часто присылают «Название https://…».
 function linkFrom(text) {
-    const m = String(text || '').match(/https?:\/\/[^\s<>"']+/);
-    return m ? m[0] : '';
+    return linksFrom(text)[0] || '';
 }
 // Все ссылки из текста, без повторов: можно вставить сразу список.
 const MULTI_MAX = 50;
+// Ссылки, склеенные без пробела («https://youtu.be/…https://threads.com/…»), разделяются;
+// из склеенных остаются те, что ведут на известный сайт (обрывок вроде «youtube.co» отпадает).
 function linksFrom(text) {
-    const all = String(text || '').match(/https?:\/\/[^\s<>"']+/g) || [];
-    return [...new Set(all.map(l => l.replace(/[),.;!?]+$/, '')))];
+    const out = [];
+    for (const word of String(text || '').match(/https?:\/\/[^\s<>"']+/g) || []) {
+        let parts = word.match(/https?:\/\/(?:(?!https?:\/\/)[^\s<>"'])+/g) || [];
+        parts = parts.map(l => l.replace(/[),.;!?]+$/, ''));
+        if (parts.length > 1) {
+            const known = parts.filter(l => serviceOf(l));
+            parts = known.length ? known : parts.slice(-1);
+        }
+        out.push(...parts);
+    }
+    return [...new Set(out)];
 }
 // Короткое имя ссылки для списка: сайт и путь.
 function shortLink(link) {
@@ -968,7 +978,7 @@ function syncUrl() {
     $('try').hidden = v !== '';
     $('go').classList.toggle('off', v === '');
     const many = linksFrom(v).length;
-    const svc = v && many < 2 ? serviceOf(v) : null;
+    const svc = v && many < 2 ? serviceOf(linkFrom(v) || v) : null;
     $('found').className = 'found' + (svc === '' ? ' warn' : '');
     $('found').textContent = many > 1 ? '✓ ' + t('foundMany', many) + (many > MULTI_MAX ? ' ' + t('multiMax', MULTI_MAX) : '') :
         svc ? '✓ ' + t('foundSvc', svc) : svc === '' ? t('foundOther') : '';
@@ -997,6 +1007,16 @@ function autoStart() {
     if (btn.disabled || !linksFrom(urlInput.value).length) return;
     form.requestSubmit();
 }
+// Вставили новую ссылку в поле, где уже есть ссылка: заменяем старую, а не склеиваем
+// их в одну строку. Если в конце поля пробел или перенос — значит, собирают список.
+urlInput.addEventListener('paste', e => {
+    const text = e.clipboardData && e.clipboardData.getData('text');
+    const cur = urlInput.value;
+    const all = urlInput.selectionStart === 0 && urlInput.selectionEnd === cur.length;
+    if (!text || !linksFrom(text).length || all || !cur.trim() || /\s$/.test(cur) || !linksFrom(cur).length) return;
+    e.preventDefault();
+    urlInput.value = text.trim();
+});
 urlInput.addEventListener('paste', () => setTimeout(() => { syncUrl(); autoStart(); }, 0));
 // Режим и качество запоминаются: в следующий раз не надо выбирать снова.
 (function rememberChoice() {
