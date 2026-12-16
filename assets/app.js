@@ -853,9 +853,21 @@ function linkFrom(text) {
     const m = String(text || '').match(/https?:\/\/[^\s<>"']+/);
     return m ? m[0] : '';
 }
+// Все ссылки из текста, без повторов: можно вставить сразу список.
+const MULTI_MAX = 50;
+function linksFrom(text) {
+    const all = String(text || '').match(/https?:\/\/[^\s<>"']+/g) || [];
+    return [...new Set(all.map(l => l.replace(/[),.;!?]+$/, '')))];
+}
+// Короткое имя ссылки для списка: сайт и путь.
+function shortLink(link) {
+    try { const u = new URL(link); return u.hostname.replace(/^www\./, '') + u.pathname.replace(/\/$/, '') + (u.search.length < 30 ? u.search : ''); } catch (_) { return link; }
+}
 function drawGo() {
     const mode = form.querySelector('input[name=mode]:checked').value;
-    $('go-text').textContent = urlInput.value.trim() ? t(mode === 'audio' ? 'goAudio' : mode === 'mute' ? 'goMute' : 'goVideo') : t('download');
+    const n = linksFrom(urlInput.value).length;
+    $('go-text').textContent = n > 1 ? t('goMany', Math.min(n, MULTI_MAX)) :
+        urlInput.value.trim() ? t(mode === 'audio' ? 'goAudio' : mode === 'mute' ? 'goMute' : 'goVideo') : t('download');
 }
 // Пока ссылки нет, видно только поле и кнопку; настройки появляются после вставки.
 function syncUrl() {
@@ -865,9 +877,11 @@ function syncUrl() {
     $('opts').hidden = v === '';
     $('try').hidden = v !== '';
     $('go').classList.toggle('off', v === '');
-    const svc = v ? serviceOf(v) : null;
+    const many = linksFrom(v).length;
+    const svc = v && many < 2 ? serviceOf(v) : null;
     $('found').className = 'found' + (svc === '' ? ' warn' : '');
-    $('found').textContent = svc ? '✓ ' + t('foundSvc', svc) : svc === '' ? t('foundOther') : '';
+    $('found').textContent = many > 1 ? '✓ ' + t('foundMany', many) + (many > MULTI_MAX ? ' ' + t('multiMax', MULTI_MAX) : '') :
+        svc ? '✓ ' + t('foundSvc', svc) : svc === '' ? t('foundOther') : '';
     if (!btn.disabled) drawGo();
 }
 const syncClear = syncUrl;
@@ -876,7 +890,8 @@ form.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('chang
 $('paste').addEventListener('click', async () => {
     try {
         const text = await navigator.clipboard.readText();
-        const link = linkFrom(text) || text.trim();
+        const many = linksFrom(text);
+        const link = many.length > 1 ? many.join(' ') : linkFrom(text) || text.trim();
         if (!link) { show('info', esc(t('pasteEmpty'))); return; }
         urlInput.value = link;
         syncUrl();
@@ -911,9 +926,19 @@ syncClear();
 form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!offerAccepted()) { openOffer(true); return; }
-    const url = $('url').value.trim();
+    let url = $('url').value.trim();
     if (!url) { lastRender = null; show('error', esc(t('err')['error.api.link.missing'])); return; }
     const mode = form.querySelector('input[name=mode]:checked').value;
+    // Несколько ссылок: список с галочками, скачивание по очереди.
+    const many = linksFrom(url);
+    if (many.length > 1) {
+        lastRender = null;
+        closePlayer();
+        renderPlaylist({ title: t('multiTitle'), items: many.slice(0, MULTI_MAX).map(l => ({ title: shortLink(l), link: l })), truncated: many.length > MULTI_MAX }, mode);
+        return;
+    }
+    // «Название https://…» из «Поделиться»: берём саму ссылку.
+    url = linkFrom(url) || url;
     btn.disabled = true;
     $('go-text').textContent = t('searching');
     lastRender = null;
