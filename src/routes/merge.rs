@@ -482,6 +482,10 @@ pub async fn start_handler(headers: HeaderMap, Json(req): Json<StartRequest>) ->
     if effect.is_some() && (audio_only || to_audio) {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Для этого нужен файл с картинкой, а не только звук." }))).into_response();
     }
+    let silent = if hls.is_some() { mode == "mute" } else { audio.is_none() && !req.whole };
+    if silent && effect.as_ref().map_or(false, |e| e.dub.is_some()) {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Для озвучки выберите «Видео», а не «Видео без звука»." }))).into_response();
+    }
     let filename = req.filename.unwrap_or_else(|| {
         if audio_only { "audio.m4a".into() } else { "video.mp4".into() }
     });

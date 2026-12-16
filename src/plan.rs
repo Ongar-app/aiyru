@@ -198,6 +198,8 @@ pub fn describe(plan: &Plan, client: &str) -> Value {
         "codesEnabled": !open_for_all() && secret().is_some(),
         // Настроен ли ИИ-пересказ (ключ Anthropic в .env).
         "ai": crate::routes::summary::api_key().is_some(),
+        // Какие голоса для озвучки перевода установлены (Piper).
+        "dub": crate::routes::dub::available(),
     })
 }
 

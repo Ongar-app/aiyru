@@ -37,7 +37,7 @@ echo "Адрес сайта: https://$DOMAIN"
 step "1/7 Пакеты системы (сборка, OpenSSL, git, ffmpeg, шрифт для субтитров)"
 sudo apt-get update -y
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
-  build-essential pkg-config libssl-dev git curl ffmpeg fonts-dejavu-core \
+  build-essential pkg-config libssl-dev git curl ffmpeg fonts-dejavu-core python3-venv \
   debian-keyring debian-archive-keyring apt-transport-https gnupg
 
 step "2/7 Caddy (https-сертификат выдаётся сам)"
@@ -78,6 +78,27 @@ fi
 step "5/7 Сборка (первый раз 5–20 минут)"
 cd "$APP_DIR"
 cargo build --release
+
+step "5+ Озвучка перевода: Piper и голоса (первый раз ~300 МБ)"
+# Ошибка здесь не мешает остальному: без голосов кнопка озвучки просто не появится.
+(
+  set -e
+  if [ ! -x "$APP_DIR/piper-venv/bin/python" ]; then
+    python3 -m venv "$APP_DIR/piper-venv"
+  fi
+  "$APP_DIR/piper-venv/bin/pip" install -q --upgrade "piper-tts>=1.3,<2"
+  mkdir -p "$APP_DIR/voices"
+  HF="https://huggingface.co/rhasspy/piper-voices/resolve/main"
+  for v in kk/kk_KZ/issai/high/kk_KZ-issai-high ru/ru_RU/irina/medium/ru_RU-irina-medium ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium; do
+    name="$(basename "$v")"
+    for ext in onnx onnx.json; do
+      if [ ! -s "$APP_DIR/voices/$name.$ext" ]; then
+        curl -fsSL -o "$APP_DIR/voices/$name.$ext.part" "$HF/$v.$ext"
+        mv "$APP_DIR/voices/$name.$ext.part" "$APP_DIR/voices/$name.$ext"
+      fi
+    done
+  done
+) || echo "Озвучка не установилась (можно запустить скрипт ещё раз позже)." >&2
 
 step "6/7 Настройки и автозапуск"
 if [ ! -f "$APP_DIR/.env" ]; then
