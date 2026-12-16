@@ -99,10 +99,14 @@ pub fn check_code(secret: &str, code: &str) -> Option<i64> {
 
 /// Тариф по коду, который страница присылает в заголовке X-Aiyru-Code.
 pub fn from_headers(headers: &HeaderMap) -> Plan {
+    from_code(headers.get("x-aiyru-code").and_then(|v| v.to_str().ok()).unwrap_or(""))
+}
+
+/// Тариф по коду (для ссылок, где заголовок не передать, например картинок).
+pub fn from_code(code: &str) -> Plan {
     if open_for_all() {
         return Plan { premium: true, until_day: None, source: "all" };
     }
-    let code = headers.get("x-aiyru-code").and_then(|v| v.to_str().ok()).unwrap_or("");
     match (secret(), code.is_empty()) {
         (Some(s), false) => match check_code(&s, code) {
             Some(day) => Plan { premium: true, until_day: Some(day), source: "code" },
