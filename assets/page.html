@@ -432,6 +432,27 @@
         .mt-blk { flex: 0 0 auto; min-width: 18px; border: 0; padding: 0; background: var(--c); color: #fff; font-weight: 800; font-size: 13px; cursor: pointer; }
         .mt-blk:hover { filter: brightness(1.12); }
         .mt-total { margin-top: 6px; font-size: 14px; color: var(--muted); font-weight: 600; text-align: right; }
+        .mt-lane { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+        .mt-lane > .mt-row, .mt-lane > .mt-track { flex: 1 1 auto; min-width: 0; }
+        .mt-lbl { flex: none; width: 24px; text-align: center; font-size: 16px; }
+        .mt-track { position: relative; height: 28px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 5%, transparent); border: 1px dashed var(--line-2); cursor: copy; }
+        .mt-mk { position: absolute; top: 3px; bottom: 3px; min-width: 18px; border-radius: 7px; color: #fff; font-size: 11.5px; font-weight: 800; display: flex; align-items: center; padding: 0 4px; overflow: hidden; cursor: pointer; box-sizing: border-box; }
+        .mt-mk-v { background: #7C5CFF; }
+        .mt-mk-s { background: #F59E0B; }
+        .mt-sec { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); }
+        .mt-sec h3 { margin: 0 0 4px; font-size: 18px; }
+        .mt-lines { list-style: none; padding: 0 !important; margin: 10px 0 0; display: flex; flex-direction: column; gap: 8px; }
+        .mt-line { display: flex; gap: 8px; border: 1px solid var(--line-2); border-radius: 16px; background: var(--glass); padding: 10px; transition: box-shadow .3s; }
+        .mt-line.flash { box-shadow: 0 0 0 3px var(--cyan); }
+        .mt-lbody { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+        .mt-text { width: 100%; box-sizing: border-box; padding: 10px 12px; font-size: 16px; border-radius: 12px; border: 1px solid var(--line-2); background: var(--field-solid); color: var(--ink); resize: vertical; font-family: inherit; }
+        .mt-lrow { gap: 8px; }
+        .mt-at { display: flex; align-items: center; gap: 6px; font-size: 14px; color: var(--muted); font-weight: 600; }
+        .mt-lrow select { border-radius: 12px; padding: 8px 10px; }
+        .mt-pos { width: 100%; accent-color: var(--violet); }
+        .mt-where { font-size: 13px; }
+        .mt-addline { margin-top: 10px; cursor: pointer; }
+        .mt-duck { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 14.5px; cursor: pointer; }
         .mt-list, .doc .mt-list { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 8px; }
         .mt-list.drop-end > li:last-child { box-shadow: 0 3px 0 var(--cyan); }
         .mt-clip { border: 1px solid var(--line-2); border-left: 5px solid var(--c); border-radius: 16px; background: var(--glass); padding: 8px 10px; touch-action: pan-y; }

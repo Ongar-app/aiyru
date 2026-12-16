@@ -41,6 +41,18 @@ ru: {
     open: 'Открыть монтаж',
     clear: 'Очистить всё', clearAsk: 'Убрать все фрагменты?',
     nav: 'Монтаж',
+    voTitle: '🗣 Озвучка текста',
+    voHint: 'Напишите текст и выберите, с какой секунды ролика он прозвучит. Можно нажать на дорожку голоса на шкале — реплика встанет в это место.',
+    voAdd: '＋ Добавить текст', voPh: 'Текст, который прочитает голос', voAt: 'С секунды', voListen: '▶ Послушать',
+    voNone: 'Озвучка не установлена на сервере.',
+    vKk_f: 'Қазақша, женский', vKk_m: 'Қазақша, мужской', vRu_f: 'Русский, женский', vRu_m: 'Русский, мужской',
+    where: 'фрагмент {0}, {1}', afterEnd: 'после конца ролика: не прозвучит',
+    snTitle: '🎵 Звуки и музыка',
+    snHint: 'Загрузите свой звук или музыку (mp3, m4a, wav или видео) и выберите, с какой секунды он зазвучит. Можно нажать на дорожку звуков на шкале.',
+    snAdd: '＋ Добавить звук или музыку', snUp: 'Загружаю {0}%…', snVol: 'Громкость', snLoop: 'Повторять до конца ролика',
+    snFrom: 'С секунды файла', snDur: 'Длина', snDurPh: 'весь файл', snGone: 'Файл устарел на сервере: загрузите его снова.',
+    duck: 'Приглушать звук видео и музыку, пока звучит голос',
+    voicing: 'Озвучиваю текст…', mixing: 'Накладываю голос и звуки: {0}%',
 },
 kk: {
     title: '🎬 Монтаж',
@@ -80,6 +92,18 @@ kk: {
     open: 'Монтажды ашу',
     clear: 'Барлығын тазалау', clearAsk: 'Барлық үзінділерді алып тастау керек пе?',
     nav: 'Монтаж',
+    voTitle: '🗣 Мәтінді дыбыстау',
+    voHint: 'Мәтінді жазып, ол роликтің қай секундынан естілетінін таңдаңыз. Шкаладағы дауыс жолағын басуға болады — сөз сол жерге қойылады.',
+    voAdd: '＋ Мәтін қосу', voPh: 'Дауыс оқитын мәтін', voAt: 'Секундтан', voListen: '▶ Тыңдау',
+    voNone: 'Серверде дыбыстау орнатылмаған.',
+    vKk_f: 'Қазақша, әйел', vKk_m: 'Қазақша, ер', vRu_f: 'Орысша, әйел', vRu_m: 'Орысша, ер',
+    where: '{0}-үзінді, {1}', afterEnd: 'ролик біткен соң: естілмейді',
+    snTitle: '🎵 Дыбыстар мен музыка',
+    snHint: 'Өз дыбысыңызды не музыкаңызды жүктеңіз (mp3, m4a, wav немесе бейне) және ол қай секундтан басталатынын таңдаңыз. Шкаладағы дыбыс жолағын басуға болады.',
+    snAdd: '＋ Дыбыс не музыка қосу', snUp: 'Жүктелуде {0}%…', snVol: 'Дыбыс деңгейі', snLoop: 'Ролик соңына дейін қайталау',
+    snFrom: 'Файлдың секундынан', snDur: 'Ұзақтығы', snDurPh: 'толық файл', snGone: 'Файл серверде ескірді: қайта жүктеңіз.',
+    duck: 'Дауыс естілгенде бейне дыбысы мен музыканы бәсеңдету',
+    voicing: 'Мәтін дыбысталуда…', mixing: 'Дауыс пен дыбыстар қосылуда: {0}%',
 },
 en: {
     title: '🎬 Montage',
@@ -119,6 +143,18 @@ en: {
     open: 'Open montage',
     clear: 'Clear all', clearAsk: 'Remove all pieces?',
     nav: 'Montage',
+    voTitle: '🗣 Voice-over text',
+    voHint: 'Type the text and choose the second of the video where it is spoken. You can also tap the voice track on the timeline to add a line there.',
+    voAdd: '＋ Add text', voPh: 'Text for the voice to read', voAt: 'At second', voListen: '▶ Listen',
+    voNone: 'Voice-over is not installed on the server.',
+    vKk_f: 'Kazakh, female', vKk_m: 'Kazakh, male', vRu_f: 'Russian, female', vRu_m: 'Russian, male',
+    where: 'piece {0}, {1}', afterEnd: 'after the end: will not be heard',
+    snTitle: '🎵 Sounds and music',
+    snHint: 'Upload your own sound or music (mp3, m4a, wav or a video) and choose when it starts. You can also tap the sound track on the timeline.',
+    snAdd: '＋ Add sound or music', snUp: 'Uploading {0}%…', snVol: 'Volume', snLoop: 'Repeat to the end',
+    snFrom: 'From second of the file', snDur: 'Length', snDurPh: 'whole file', snGone: 'The file expired on the server: upload it again.',
+    duck: 'Lower video sound and music while the voice speaks',
+    voicing: 'Voicing the text…', mixing: 'Adding voice and sounds: {0}%',
 },
 };
 function mt(key, ...args) {
@@ -138,9 +174,9 @@ const Montage = (() => {
     function load() {
         try {
             const s = JSON.parse(localStorage.getItem(KEY));
-            if (s && Array.isArray(s.clips)) return s;
+            if (s && Array.isArray(s.clips)) { s.voices = s.voices || []; s.sounds = s.sounds || []; if (s.duck === undefined) s.duck = true; return s; }
         } catch (_) {}
-        return { clips: [], format: '16:9', fit: 'blur', quality: '720', name: '' };
+        return { clips: [], voices: [], sounds: [], duck: true, format: '16:9', fit: 'blur', quality: '720', name: '' };
     }
     function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (_) {} }
     function uid() { return Math.random().toString(36).slice(2, 10); }
@@ -218,8 +254,81 @@ const Montage = (() => {
             return '<button type="button" class="mt-blk" data-open="' + c.id + '" style="flex-basis:' + w.toFixed(2) + '%;--c:' + COLORS[i % COLORS.length] + '" title="' +
                 esc((c.title || shortLink(c.link)) + ' · ' + clock(l)) + '">' + (i + 1) + '</button>';
         }).join('');
-        return '<div class="mt-tl"><div class="mt-row">' + blocks + '</div><div class="mt-total">' + esc(mt('total', clock(sum))) + '</div></div>';
+        const pct = x => (Math.min(Math.max(x, 0), sum) / (sum || 1) * 100).toFixed(2) + '%';
+        const marks = S.voices.map((v, k) => '<span class="mt-mk mt-mk-v" data-vo="' + v.id + '" style="left:' + pct(v.at) + ';width:' + pct(speechLen(v.text)) +
+            '" title="' + esc(clock(v.at) + ' · ' + v.text) + '">' + (k + 1) + '</span>').join('');
+        const bars = S.sounds.map((x, k) => '<span class="mt-mk mt-mk-s" data-sn="' + x.id + '" style="left:' + pct(x.at) + ';width:' + pct(soundLen(x, sum)) +
+            '" title="' + esc(clock(x.at) + ' · ' + x.name) + '">♪' + (k + 1) + '</span>').join('');
+        return '<div class="mt-tl">' +
+            '<div class="mt-lane"><span class="mt-lbl">🎬</span><div class="mt-row">' + blocks + '</div></div>' +
+            '<div class="mt-lane"><span class="mt-lbl">🗣</span><div class="mt-track" data-track="voice" title="' + esc(mt('voHint')) + '">' + marks + '</div></div>' +
+            '<div class="mt-lane"><span class="mt-lbl">🎵</span><div class="mt-track" data-track="sound" title="' + esc(mt('snHint')) + '">' + bars + '</div></div>' +
+            '<div class="mt-total">' + esc(mt('total', clock(sum))) + '</div></div>';
     }
+
+    // Примерная длина реплики: около 14 знаков в секунду.
+    function speechLen(text) { return Math.max(1, String(text || '').length / 14 + 0.4); }
+    function soundLen(x, sum) {
+        const left = Math.max(0, sum - x.at);
+        if (x.dur) return Math.min(x.dur, left);
+        if (x.loop) return left;
+        return Math.min(Math.max(0, (x.fileDur || 5) - (x.from || 0)), left);
+    }
+    // Где на шкале это время: в каком фрагменте и на какой секунде от его начала.
+    function where(at) {
+        let t0 = 0;
+        for (let i = 0; i < S.clips.length; i++) {
+            const l = len(S.clips[i]) || 0;
+            if (at < t0 + l) return mt('where', i + 1, clock(at - t0));
+            t0 += l;
+        }
+        return mt('afterEnd');
+    }
+    function voicesHtml() {
+        const avail = (PLAN && PLAN.dub) || [];
+        const sum = total();
+        const opts = v => ['kk_f', 'kk_m', 'ru_f', 'ru_m'].map(id => '<option value="' + id + '"' + (id === v ? ' selected' : '') + (avail.includes(id) ? '' : ' disabled') + '>' +
+            esc(mt('v' + id[0].toUpperCase() + id.slice(1))) + '</option>').join('');
+        const rows = S.voices.map((v, k) =>
+            '<li class="mt-line" data-vid="' + v.id + '"><b class="mt-n">' + (k + 1) + '</b><div class="mt-lbody">' +
+                '<textarea class="mt-text" rows="2" maxlength="600" placeholder="' + esc(mt('voPh')) + '">' + esc(v.text) + '</textarea>' +
+                '<div class="row mt-lrow"><label class="mt-at">' + esc(mt('voAt')) + ' <input class="mt-time" data-at value="' + esc(clock(v.at)) + '" inputmode="decimal"></label>' +
+                    '<select data-voice>' + opts(v.voice) + '</select>' +
+                    '<button type="button" class="mt-ic" data-vact="say">' + esc(mt('voListen')) + '</button>' +
+                    '<button type="button" class="mt-ic" data-vact="del" title="' + esc(mt('del')) + '">✕</button></div>' +
+                '<input type="range" class="mt-pos" data-atr min="0" max="' + Math.max(1, sum).toFixed(1) + '" step="0.1" value="' + v.at + '">' +
+                '<div class="meta mt-where">' + esc(where(v.at)) + '</div>' +
+            '</div></li>').join('');
+        return '<div class="mt-sec"><h3>' + esc(mt('voTitle')) + '</h3><p class="meta">' + esc(mt('voHint')) + '</p>' +
+            (avail.length ? '' : '<p class="msg info">' + esc(mt('voNone')) + '</p>') +
+            (rows ? '<ol class="mt-lines">' + rows + '</ol>' : '') +
+            '<button type="button" class="btn btn-plain mt-addline" data-vact="add"' + (avail.length ? '' : ' disabled') + '>' + esc(mt('voAdd')) + '</button>' +
+            '<label class="mt-duck"><input type="checkbox" id="mt-duck"' + (S.duck ? ' checked' : '') + '> ' + esc(mt('duck')) + '</label></div>';
+    }
+    function soundsHtml() {
+        const sum = total();
+        const rows = S.sounds.map((x, k) =>
+            '<li class="mt-line" data-sid="' + x.id + '"><b class="mt-n">♪' + (k + 1) + '</b><div class="mt-lbody">' +
+                '<div class="mt-t">' + esc(x.name) + (x.fileDur ? ' <span class="meta">· ' + esc(clock(x.fileDur)) + '</span>' : '') + '</div>' +
+                (x.gone ? '<p class="meta mt-err">' + esc(mt('snGone')) + '</p>' : '') +
+                '<div class="row mt-lrow"><label class="mt-at">' + esc(mt('voAt')) + ' <input class="mt-time" data-at value="' + esc(clock(x.at)) + '" inputmode="decimal"></label>' +
+                    '<label class="mt-at">' + esc(mt('snFrom')) + ' <input class="mt-time" data-from value="' + esc(clock(x.from || 0)) + '" inputmode="decimal"></label>' +
+                    '<label class="mt-at">' + esc(mt('snDur')) + ' <input class="mt-time" data-dur value="' + (x.dur ? esc(clock(x.dur)) : '') + '" placeholder="' + esc(mt('snDurPh')) + '" inputmode="decimal"></label>' +
+                    (sndUrl[x.id] ? '<button type="button" class="mt-ic" data-sact="play">▶</button>' : '') +
+                    '<button type="button" class="mt-ic" data-sact="del" title="' + esc(mt('del')) + '">✕</button></div>' +
+                '<input type="range" class="mt-pos" data-atr min="0" max="' + Math.max(1, sum).toFixed(1) + '" step="0.1" value="' + x.at + '">' +
+                '<div class="meta mt-where">' + esc(where(x.at)) + '</div>' +
+                '<div class="row mt-lrow"><label class="mt-vol">' + esc(mt('snVol')) + ' <input type="range" data-svol min="0" max="2" step="0.05" value="' + (x.volume != null ? x.volume : 1) + '"> <span>' +
+                    Math.round((x.volume != null ? x.volume : 1) * 100) + '%</span></label>' +
+                    '<label class="mt-duck"><input type="checkbox" data-loop' + (x.loop ? ' checked' : '') + '> ' + esc(mt('snLoop')) + '</label></div>' +
+            '</div></li>').join('');
+        return '<div class="mt-sec"><h3>' + esc(mt('snTitle')) + '</h3><p class="meta">' + esc(mt('snHint')) + '</p>' +
+            (rows ? '<ol class="mt-lines">' + rows + '</ol>' : '') +
+            '<label class="btn btn-plain mt-addline"><input type="file" id="mt-file" accept="audio/*,video/*" hidden>' + esc(mt('snAdd')) + '</label>' +
+            '<p class="meta" id="mt-up" hidden></p></div>';
+    }
+    const sndUrl = {};
+    let addAt = null; // время, выбранное нажатием на дорожку звуков
 
     function clipHtml(c, i) {
         const inf = info[c.id] || {};
@@ -293,6 +402,7 @@ const Montage = (() => {
                 '<button class="btn btn-main" type="submit"><span>' + esc(mt('add')) + '</span></button></form>' +
             stripHtml() +
             (S.clips.length ? '<ol class="mt-list" id="mt-list">' + S.clips.map(clipHtml).join('') + '</ol>' : '<p class="meta mt-empty">' + esc(mt('empty')) + '</p>') +
+            (S.clips.length ? voicesHtml() + soundsHtml() : '') +
             (S.clips.length ? '<div class="mt-opts">' +
                 '<div class="mt-opt"><span class="meta">' + esc(mt('format')) + '</span>' + radios('format', S.format, [['16:9', mt('f169')], ['9:16', mt('f916')], ['1:1', mt('f11')]]) + '</div>' +
                 '<div class="mt-opt"><span class="meta">' + esc(mt('fit')) + '</span>' + radios('fit', S.fit, [['blur', mt('fitBlur')], ['crop', mt('fitCrop')], ['pad', mt('fitPad')]]) + '</div>' +
@@ -343,8 +453,19 @@ const Montage = (() => {
             clearTimeout(img._t);
             img._t = setTimeout(() => { img.src = frameSrc(inf, t0); }, 500);
         });
+        refreshStrip();
+    }
+    function refreshStrip() {
         const strip = document.querySelector('#montage-page .mt-tl');
         if (strip) strip.outerHTML = stripHtml();
+        document.querySelectorAll('#montage-page .mt-line').forEach(li => {
+            const it = S.voices.find(v => v.id === li.dataset.vid) || S.sounds.find(x => x.id === li.dataset.sid);
+            if (!it) return;
+            const w = li.querySelector('.mt-where');
+            if (w) w.textContent = where(it.at);
+            const r = li.querySelector('[data-atr]');
+            if (r) r.max = Math.max(1, total()).toFixed(1);
+        });
     }
 
     // ---------- события ----------
@@ -440,6 +561,155 @@ const Montage = (() => {
         refreshClip(c);
     });
 
+    // ---------- реплики и звуки ----------
+    function itemOf(el) {
+        const li = el.closest('.mt-line');
+        if (!li) return null;
+        return li.dataset.vid ? S.voices.find(v => v.id === li.dataset.vid) : S.sounds.find(x => x.id === li.dataset.sid);
+    }
+    function addVoice(at) {
+        const avail = (PLAN && PLAN.dub) || [];
+        if (!avail.length) return;
+        const last = S.voices[S.voices.length - 1];
+        const pref = LANG === 'ru' ? 'ru_f' : 'kk_f';
+        const voice = last ? last.voice : (avail.includes(pref) ? pref : avail[0]);
+        if (at == null) at = last ? Math.min(total(), last.at + speechLen(last.text) + 0.5) : 0;
+        const v = { id: uid(), at: Math.round(at * 10) / 10, text: '', voice };
+        S.voices.push(v);
+        S.voices.sort((a, b) => a.at - b.at);
+        save();
+        draw();
+        const ta = document.querySelector('.mt-line[data-vid="' + v.id + '"] textarea');
+        if (ta) { ta.focus(); ta.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    }
+    function upload(file) {
+        const box = $('mt-up');
+        box.hidden = false;
+        box.classList.remove('mt-err');
+        box.textContent = mt('snUp', 0);
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/montage/upload');
+        const code = premiumCode();
+        if (code) xhr.setRequestHeader('X-Aiyru-Code', code);
+        xhr.upload.onprogress = e => { if (e.lengthComputable) box.textContent = mt('snUp', Math.round(e.loaded * 100 / e.total)); };
+        xhr.onload = () => {
+            let d = {};
+            try { d = JSON.parse(xhr.responseText); } catch (_) {}
+            if (!d.id) { box.classList.add('mt-err'); box.textContent = d.error || mt('failed'); return; }
+            const x = { id: uid(), file: d.id, name: file.name, fileDur: d.duration || null, at: addAt != null ? addAt : 0, from: 0, dur: null, volume: 0.6, loop: false };
+            addAt = null;
+            sndUrl[x.id] = URL.createObjectURL(file);
+            S.sounds.push(x);
+            save();
+            draw();
+        };
+        xhr.onerror = () => { box.classList.add('mt-err'); box.textContent = t('serverDown'); };
+        xhr.send(file);
+    }
+    let sayAudio = null;
+    async function say(v, btn) {
+        if (!v.text.trim()) return;
+        btn.disabled = true;
+        try {
+            const res = await fetch('/montage/say', { method: 'POST', headers: planHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ text: v.text, voice: v.voice }) });
+            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || mt('failed'));
+            if (sayAudio) sayAudio.pause();
+            sayAudio = new Audio(URL.createObjectURL(await res.blob()));
+            sayAudio.play();
+        } catch (err) {
+            const w = btn.closest('.mt-line').querySelector('.mt-where');
+            if (w) w.textContent = '⚠ ' + err.message;
+        }
+        btn.disabled = false;
+    }
+    document.addEventListener('click', e => {
+        const page = $('montage-page');
+        if (!page || !page.contains(e.target)) return;
+        const track = e.target.closest('[data-track]');
+        if (track && !busy) {
+            const mk = e.target.closest('[data-vo],[data-sn]');
+            if (mk) {
+                const li = page.querySelector(mk.dataset.vo ? '.mt-line[data-vid="' + mk.dataset.vo + '"]' : '.mt-line[data-sid="' + mk.dataset.sn + '"]');
+                if (li) { li.scrollIntoView({ behavior: 'smooth', block: 'center' }); li.classList.add('flash'); setTimeout(() => li.classList.remove('flash'), 1200); }
+                return;
+            }
+            const r = track.getBoundingClientRect();
+            const at = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * total();
+            if (track.dataset.track === 'voice') addVoice(at);
+            else { addAt = Math.round(at * 10) / 10; $('mt-file').click(); }
+            return;
+        }
+        const b = e.target.closest('[data-vact],[data-sact]');
+        if (!b) return;
+        if (b.dataset.vact === 'add') { addVoice(); return; }
+        const it = itemOf(b);
+        if (!it) return;
+        if (b.dataset.vact === 'del') { S.voices = S.voices.filter(v => v !== it); save(); draw(); }
+        else if (b.dataset.vact === 'say') say(it, b);
+        else if (b.dataset.sact === 'del') { S.sounds = S.sounds.filter(x => x !== it); save(); draw(); }
+        else if (b.dataset.sact === 'play') {
+            if (sayAudio) sayAudio.pause();
+            sayAudio = new Audio(sndUrl[it.id]);
+            sayAudio.currentTime = it.from || 0;
+            sayAudio.volume = Math.min(1, it.volume != null ? it.volume : 1);
+            sayAudio.play();
+        }
+    });
+    document.addEventListener('input', e => {
+        const page = $('montage-page');
+        if (!page || !page.contains(e.target)) return;
+        const el = e.target;
+        const it = itemOf(el);
+        if (!it) return;
+        if (el.classList.contains('mt-text')) {
+            it.text = el.value;
+            // Пока голос не выбран вручную: казахские буквы — казахский голос того же пола.
+            if (!it.picked) {
+                const kk = /[әғқңөұүһі]/i.test(it.text), g = it.voice.slice(3);
+                const want = kk ? 'kk_' + g : /[а-яё]/i.test(it.text) ? 'ru_' + g : it.voice;
+                if (want !== it.voice && ((PLAN && PLAN.dub) || []).includes(want)) {
+                    it.voice = want;
+                    const sel = el.closest('.mt-line').querySelector('[data-voice]');
+                    if (sel) sel.value = want;
+                }
+            }
+            save(); refreshStrip();
+        }
+        else if (el.dataset.atr !== undefined) {
+            it.at = Number(el.value);
+            el.closest('.mt-line').querySelector('[data-at]').value = clock(it.at);
+            save(); refreshStrip();
+        } else if (el.dataset.svol !== undefined) {
+            it.volume = Number(el.value);
+            el.nextElementSibling.textContent = Math.round(it.volume * 100) + '%';
+            save();
+        }
+    });
+    document.addEventListener('change', e => {
+        const page = $('montage-page');
+        if (!page || !page.contains(e.target)) return;
+        const el = e.target;
+        if (el.id === 'mt-duck') { S.duck = el.checked; save(); return; }
+        if (el.id === 'mt-file') { if (el.files[0]) upload(el.files[0]); el.value = ''; return; }
+        const it = itemOf(el);
+        if (!it) return;
+        if (el.dataset.voice !== undefined) { it.voice = el.value; it.picked = true; save(); }
+        else if (el.dataset.loop !== undefined) { it.loop = el.checked; save(); refreshStrip(); }
+        else if (el.dataset.atr !== undefined && S.voices.includes(it)) { S.voices.sort((a, b) => a.at - b.at); save(); draw(); }
+        else if (el.dataset.at !== undefined || el.dataset.from !== undefined || el.dataset.dur !== undefined) {
+            const v = parseTime(el.value);
+            const key = el.dataset.at !== undefined ? 'at' : el.dataset.from !== undefined ? 'from' : 'dur';
+            if (Number.isNaN(v) || (key !== 'dur' && v == null)) { el.value = it[key] ? clock(it[key]) : ''; return; }
+            it[key] = key === 'dur' ? (v || null) : v;
+            el.value = it[key] ? clock(it[key]) : (key === 'dur' ? '' : '0:00');
+            if (key === 'at') {
+                el.closest('.mt-line').querySelector('[data-atr]').value = it.at;
+                if (S.voices.includes(it)) { S.voices.sort((a, b) => a.at - b.at); save(); draw(); return; }
+            }
+            save(); refreshStrip();
+        }
+    });
+
     // Перетаскивание за ⠿: работает и пальцем, и мышью.
     let drag = null;
     document.addEventListener('pointerdown', e => {
@@ -504,6 +774,9 @@ const Montage = (() => {
         const name = (S.name || '').trim() || 'aiyru-montage';
         const body = {
             clips: S.clips.map(c => ({ link: c.link, start: c.start || 0, end: c.end, volume: c.volume != null ? c.volume : 1 })),
+            voices: S.voices.filter(v => v.text.trim()).map(v => ({ at: v.at, text: v.text, voice: v.voice })),
+            sounds: S.sounds.map(x => ({ file: x.file, at: x.at, from: x.from || 0, dur: x.dur || null, volume: x.volume != null ? x.volume : 1, loop: !!x.loop })),
+            duck: S.duck !== false,
             format: S.format, fit: S.fit, quality: S.quality, filename: name,
         };
         const finish = () => { busy = false; const r = $('mt-render'); if (r) r.disabled = false; const c = $('mt-clear'); if (c) c.disabled = false; };
@@ -533,6 +806,13 @@ const Montage = (() => {
                 b2.style.width = pct + '%';
                 t2.textContent = mt('rendering', st.step, st.steps, pct);
             } else if (st.stage === 'joining') { b2.classList.add('busy'); b2.style.width = '100%'; t2.textContent = mt('joining'); }
+            else if (st.stage === 'voicing') { b2.classList.add('busy'); b2.style.width = '100%'; t2.textContent = mt('voicing'); }
+            else if (st.stage === 'mixing') {
+                b2.classList.remove('busy');
+                const pct = st.total > 0 ? Math.min(99, Math.round(st.done * 100 / st.total)) : 0;
+                b2.style.width = pct + '%';
+                t2.textContent = mt('mixing', pct);
+            }
             else if (st.stage === 'ready') {
                 b2.classList.remove('busy');
                 await takeFile(id, name.replace(/\.mp4$/i, '') + '.mp4', { size: st.size, audio: false }, b2, t2, '/montage/file?id=' + id);
@@ -542,6 +822,9 @@ const Montage = (() => {
                 b2.classList.remove('busy');
                 live.classList.add('failed');
                 t2.textContent = st.error || mt('failed');
+                // Загруженный звук устарел: помечаем его, чтобы загрузить снова.
+                const gone = /Звук (\d+) больше не хранится/.exec(st.error || '');
+                if (gone && S.sounds[gone[1] - 1]) { S.sounds[gone[1] - 1].gone = true; save(); }
                 finish();
                 return;
             }
