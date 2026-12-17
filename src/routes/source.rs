@@ -39,6 +39,18 @@ fn content_range_total(resp: &reqwest::Response) -> Option<u64> {
 }
 
 pub async fn open(raw: &str) -> Result<Source, StatusCode> {
+    // Свой файл, загруженный на сервер (`file:<id>`): читаем с диска.
+    if super::files::is_file_link(raw) {
+        let path = super::files::path_of(raw).ok_or(StatusCode::NOT_FOUND)?;
+        let file = tokio::fs::File::open(&path).await.map_err(|_| StatusCode::NOT_FOUND)?;
+        let length = file.metadata().await.ok().map(|m| m.len());
+        return Ok(Source {
+            status: StatusCode::OK,
+            content_type: None,
+            length,
+            body: Box::pin(tokio_util::io::ReaderStream::new(file)),
+        });
+    }
     let (resp, client, target) = request(raw, None).await?;
     let chunked = is_googlevideo(&target);
     let content_type = resp.headers().get(reqwest::header::CONTENT_TYPE).cloned();

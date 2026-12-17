@@ -536,7 +536,7 @@ $('offer-accept').addEventListener('click', () => {
     closeOffer();
     updateOffer();
     drawDocs();
-    if (go && $('url').value.trim()) form.requestSubmit();
+    if (go && ($('url').value.trim() || localFile)) form.requestSubmit();
 });
 
 // ---------- скачивание ----------
@@ -545,6 +545,9 @@ const btn = $('go');
 const result = $('result');
 let lastRender = null;
 let lastLink = '';
+// Своё видео: { id, link: 'file:<id>', name, duration, video, audio }. Файл лежит на сервере
+// и дальше работает как ссылка — обрезка, эффекты, текст из видео, монтаж.
+let localFile = null;
 
 function show(cls, html) {
     result.innerHTML = '<div class="msg ' + cls + '">' + html + '</div>';
@@ -830,6 +833,7 @@ function renderResult(data, mode, fresh) {
         return;
     }
 
+    if (data.status === 'local') { renderLocal(data, mode, fresh); return; }
     if (data.audioOnly) mode = 'audio';
 
     // В посте несколько файлов: по кнопке на каждый.
@@ -966,26 +970,113 @@ function shortLink(link) {
 function drawGo() {
     const mode = form.querySelector('input[name=mode]:checked').value;
     const n = linksFrom(urlInput.value).length;
+    if (localFile && !urlInput.value.trim()) { $('go-text').textContent = t(localFile.video ? 'upGo' : 'upGoAudio'); return; }
     $('go-text').textContent = n > 1 ? t('goMany', Math.min(n, MULTI_MAX)) :
         urlInput.value.trim() ? t(mode === 'audio' ? 'goAudio' : mode === 'mute' ? 'goMute' : 'goVideo') : t('download');
 }
 // Пока ссылки нет, видно только поле и кнопку; настройки появляются после вставки.
 function syncUrl() {
     const v = urlInput.value.trim();
-    urlClear.classList.toggle('on', v !== '');
+    // Свой файл загружен, а ссылки нет: работаем с файлом.
+    const own = !!localFile && v === '';
+    urlInput.required = !own;
+    urlClear.classList.toggle('on', v !== '' || own);
     $('paste').hidden = v !== '' || !(navigator.clipboard && navigator.clipboard.readText);
-    $('opts').hidden = v === '';
-    $('try').hidden = v !== '';
-    $('go').classList.toggle('off', v === '');
+    $('opts').hidden = v === '' && !own;
+    $('try').hidden = v !== '' || own;
+    $('up-row').hidden = v !== '';
+    $('up-hint').textContent = t('upHint', Math.round(uploadMax() / 1048576));
+    $('go').classList.toggle('off', v === '' && !own);
     const many = linksFrom(v).length;
     const svc = v && many < 2 ? serviceOf(linkFrom(v) || v) : null;
     $('found').className = 'found' + (svc === '' ? ' warn' : '');
+    if (own) {
+        $('found').className = 'found';
+        $('found').textContent = '📁 ' + t('upFound', localFile.name + (localFile.duration ? ' · ' + fmtClock(localFile.duration) : ''));
+        if (!btn.disabled) drawGo();
+        return;
+    }
     $('found').textContent = many > 1 ? '✓ ' + t('foundMany', many) + (many > MULTI_MAX ? ' ' + t('multiMax', MULTI_MAX) : '') :
         svc ? '✓ ' + t('foundSvc', svc) : svc === '' ? t('foundOther') : '';
     if (!btn.disabled) drawGo();
 }
 const syncClear = syncUrl;
 urlInput.addEventListener('input', syncUrl);
+
+// ---------- своё видео с телефона или компьютера ----------
+function uploadMax() { return (PLAN && PLAN.uploadMax) || 1024 * 1048576; }
+function uploadFile(file) {
+    if (!file) return;
+    if (file.size > uploadMax()) { show('error', esc(t('upTooBig', Math.round(uploadMax() / 1048576)))); return; }
+    localFile = null;
+    urlInput.value = '';
+    lastRender = null;
+    closePlayer();
+    syncUrl();
+    show('info', esc(t('upProgress', 0)) + '<div class="progress"><div class="bar-p"><div id="up-bar"></div></div></div>');
+    if (matchMedia('(max-width: 860px)').matches) result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    btn.disabled = true;
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', '/files/upload?name=' + encodeURIComponent(file.name));
+    const code = premiumCode();
+    if (code) xhr.setRequestHeader('X-Aiyru-Code', code);
+    xhr.upload.onprogress = e => {
+        if (!e.lengthComputable) return;
+        const pct = Math.round(e.loaded * 100 / e.total);
+        const msg = result.querySelector('.msg');
+        if (msg && msg.firstChild) msg.firstChild.textContent = pct >= 100 ? t('upProbe') : t('upProgress', pct);
+        if ($('up-bar')) $('up-bar').style.width = pct + '%';
+    };
+    const done = () => { btn.disabled = false; syncUrl(); };
+    xhr.onload = () => {
+        let d = {};
+        try { d = JSON.parse(xhr.responseText); } catch (_) {}
+        if (!d.id) { show('error', esc(srv(d.error) || t('upFail'))); done(); return; }
+        localFile = { id: d.id, link: d.link, name: d.name || file.name, duration: d.duration, video: !!d.video, audio: !!d.audio };
+        done();
+        form.requestSubmit();
+    };
+    xhr.onerror = () => { show('error', esc(t('upFail'))); done(); };
+    xhr.send(file);
+}
+$('file-in').addEventListener('change', e => { uploadFile(e.target.files[0]); e.target.value = ''; });
+// Файл можно просто перетащить на карточку с полем.
+(function dragDrop() {
+    const card = form.closest('.form-card') || form;
+    let depth = 0;
+    const hasFile = e => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    card.addEventListener('dragenter', e => { if (!hasFile(e)) return; e.preventDefault(); depth++; card.classList.add('drag'); });
+    card.addEventListener('dragover', e => { if (hasFile(e)) e.preventDefault(); });
+    card.addEventListener('dragleave', () => { if (--depth <= 0) { depth = 0; card.classList.remove('drag'); } });
+    card.addEventListener('drop', e => {
+        if (!hasFile(e)) return;
+        e.preventDefault();
+        depth = 0;
+        card.classList.remove('drag');
+        uploadFile(e.dataTransfer.files[0]);
+    });
+})();
+// Результат для своего файла: что сделать — выбирают в «Обрезать» и «Сделать из видео».
+function renderLocal(data, mode, fresh) {
+    const link = data.link, name = data.name;
+    const kind = data.video ? 'video' : 'audio';
+    if (!data.video) mode = 'audio';
+    const base = name.replace(/\.[^.]+$/, '');
+    if (!FFMPEG) { show('info', esc(t('needFfmpeg')) + ' ' + t('noFfmpeg')); return; }
+    const go = esc(t('upReadyGo')) + '<br>';
+    if (currentEdit() || currentFx()) {
+        const audio = mode === 'audio';
+        show('ok', go + jobButton(audio ? { audio: link } : { video: link, whole: mode !== 'mute' }, audio ? base + '.m4a' : base + '.mp4',
+            t(audio ? 'dlAudio' : mode === 'mute' ? 'dlMute' : 'dlVideo')));
+    } else if (mode === 'audio' && data.video) {
+        show('ok', go + jobButton({ audio: link }, base + '.m4a', t('dlAudio')));
+    } else if (mode === 'mute' && data.video) {
+        show('ok', go + jobButton({ video: link }, base + '.mp4', t('dlMute')));
+    } else {
+        show('ok', esc(t('upReady')));
+    }
+    if (fresh) openPlayer('/files/media?id=' + encodeURIComponent(data.id), name, kind);
+}
 form.querySelectorAll('input[name=mode]').forEach(r => r.addEventListener('change', () => { if (!btn.disabled) drawGo(); }));
 $('paste').addEventListener('click', async () => {
     try {
@@ -1046,6 +1137,12 @@ $('try-btn').addEventListener('click', () => {
     setTimeout(() => { syncUrl(); autoStart(); }, 300);
 })();
 urlClear.addEventListener('click', () => {
+    if (!urlInput.value.trim() && localFile) {
+        localFile = null;
+        lastRender = null;
+        result.innerHTML = '';
+        closePlayer();
+    }
     urlInput.value = '';
     syncClear();
     urlInput.focus();
@@ -1056,6 +1153,15 @@ form.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!offerAccepted()) { openOffer(true); return; }
     let url = $('url').value.trim();
+    // Свой загруженный файл: на сервер ничего искать не надо.
+    if (!url && localFile) {
+        lastLink = localFile.link;
+        closePlayer();
+        render({ status: 'local', ...localFile, audioOnly: !localFile.video, output: { metadata: { title: localFile.name } } },
+            form.querySelector('input[name=mode]:checked').value);
+        if (matchMedia('(max-width: 860px)').matches) result.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        return;
+    }
     if (!url) { lastRender = null; show('error', esc(t('err')['error.api.link.missing'])); return; }
     const mode = form.querySelector('input[name=mode]:checked').value;
     // Несколько ссылок: список с галочками, скачивание по очереди.

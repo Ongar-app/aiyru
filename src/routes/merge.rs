@@ -138,6 +138,7 @@ pub fn start_cleanup() {
             tick.tick().await;
             purge_expired();
             super::montage::purge_expired();
+            super::files::purge_expired();
         }
     });
 }
@@ -164,6 +165,16 @@ async fn download_to(
     done: Arc<AtomicU64>,
     total: Arc<AtomicU64>,
 ) -> Result<(), String> {
+    // Свой загруженный файл: на том же диске, копировать не нужно, хватит жёсткой ссылки.
+    if super::files::is_file_link(url) {
+        let from = super::files::path_of(url).ok_or("файл больше не хранится на сервере: загрузите его снова")?;
+        let size = std::fs::metadata(&from).map(|m| m.len()).unwrap_or(0);
+        if std::fs::hard_link(&from, path).is_ok() {
+            total.fetch_add(size, Ordering::Relaxed);
+            done.fetch_add(size, Ordering::Relaxed);
+            return Ok(());
+        }
+    }
     let src = source::open(url).await.map_err(|c| format!("сервис ответил {}", c))?;
     if !src.status.is_success() {
         return Err(format!("сервис ответил {}", src.status));
@@ -218,12 +229,27 @@ async fn run_job(id: String, video: Option<String>, audio: Option<String>, whole
     };
     if let Err(e) = tokio::try_join!(v_job, a_job) {
         tracing::warn!("merge[{}]: скачивание не удалось: {}", id, e);
-        let msg = if e.contains("403") {
+        let msg = if e.contains("загрузите его снова") {
+            "Файл больше не хранится на сервере: загрузите его снова.".to_string()
+        } else if e.contains("403") {
             "YouTube перестал отдавать файл (ответ 403). Попробуйте ещё раз через минуту.".to_string()
         } else {
             format!("Не удалось скачать файл: {}", e)
         };
         set_stage(&id, Stage::Failed, Some(msg));
+        return;
+    }
+
+    // Свой файл целиком: склеивать нечего, дальше его обрежут или обработают.
+    let own_video = video.as_deref().map_or(false, super::files::is_file_link);
+    let own_audio = audio.as_deref().map_or(false, super::files::is_file_link);
+    if own_video && audio.is_none() && whole {
+        if let Err(e) = tokio::fs::rename(&v_path, &out_path).await {
+            tracing::warn!("merge[{}]: не переместить файл: {}", id, e);
+            set_stage(&id, Stage::Failed, Some("Не удалось подготовить файл.".into()));
+            return;
+        }
+        set_stage(&id, Stage::Ready, None);
         return;
     }
 
@@ -248,7 +274,13 @@ async fn run_job(id: String, video: Option<String>, audio: Option<String>, whole
     } else {
         cmd.args(["-map", "0:a:0", "-vn"]);
     }
-    cmd.args(["-c", "copy", "-movflags", "+faststart"]).arg(&out_path);
+    if video.is_none() && own_audio {
+        // Звук из своего файла может быть в любом формате (WAV, OGG): в M4A его надо перекодировать.
+        cmd.args(["-c:a", "aac", "-b:a", "192k"]);
+    } else {
+        cmd.args(["-c", "copy"]);
+    }
+    cmd.args(["-movflags", "+faststart"]).arg(&out_path);
 
     match cmd.output().await {
         Err(e) => {

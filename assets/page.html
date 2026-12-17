@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <title>Aiyru Media Downloader</title>
+    <title>Aiyru Video Editor</title>
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <link rel="manifest" href="/manifest.webmanifest">
     <link rel="apple-touch-icon" href="/assets/icon-180.png">
@@ -429,6 +429,8 @@
         .progress.failed p { color: var(--err-ink); }
         /* монтаж */
         .mt-add { margin: 14px 0 6px; flex-wrap: nowrap; }
+        .mt-own { margin: 0 0 8px; align-items: center; gap: 10px; }
+        .mt-own [hidden] { display: none; }
         .mt-add input { flex: 1 1 auto; min-width: 0; padding: 13px 14px; font-size: 16px; border-radius: 16px; border: 1px solid var(--line-2); background: var(--field-solid); color: var(--ink); }
         .mt-add .btn-main { padding: 13px 18px; font-size: 16px; white-space: nowrap; }
         .mt-tl { margin: 14px 0 4px; }
@@ -531,6 +533,13 @@
         .found { margin-top: 10px; font-size: 14.5px; font-weight: 600; color: var(--ok); }
         .found.warn { color: var(--muted); font-weight: 500; }
         .found:empty { display: none; }
+        /* Своё видео с телефона или компьютера: вход наравне со ссылкой. */
+        .up-row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 12px; }
+        .up-row[hidden] { display: none; }
+        .up-btn { cursor: pointer; font-weight: 700; }
+        .up-or { color: var(--muted); font-size: 14px; }
+        .up-hint { color: var(--muted); font-size: 13px; width: 100%; text-align: center; }
+        .form-card.drag { outline: 3px dashed var(--violet-l); outline-offset: 4px; }
         .opts[hidden] { display: none; }
         .opts .options { margin-top: 12px; }
         .terms { margin-top: 10px; font-size: 13.5px; color: var(--muted); text-align: center; }
@@ -734,6 +743,11 @@
                                         </div>
                                     </div>
                                     <div class="found" id="found"></div>
+                                    <div class="up-row" id="up-row">
+                                        <span class="up-or" data-i18n="upOr"></span>
+                                        <label class="btn btn-plain up-btn"><input type="file" id="file-in" accept="video/*,audio/*,.mkv,.mov" hidden>📁 <span data-i18n="upBtn"></span></label>
+                                        <span class="up-hint" id="up-hint"></span>
+                                    </div>
                                     <div class="opts" id="opts" hidden>
                                     <div class="options">
                                         <div class="seg" role="radiogroup">

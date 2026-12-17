@@ -8,7 +8,7 @@ ru: {
     lead: 'Соберите один ролик из кусков разных видео: добавьте ссылки, обрежьте каждую и расставьте по порядку.',
     premiumOnly: 'Монтаж доступен в Премиуме.',
     noVideo: 'По этой ссылке нет видео (фото или только звук).',
-    addPh: 'Ссылка на видео (можно несколько)',
+    addPh: 'Ссылка на видео (можно несколько)', vidAdd: '📁 Добавить своё видео', vidUp: 'Загружаю видео {0}%…',
     add: '＋ Добавить',
     empty: 'Пока пусто. Вставьте ссылку на видео из YouTube, TikTok, Instagram или другого сервиса.',
     loading: 'Получаю сведения о видео…',
@@ -68,7 +68,7 @@ kk: {
     lead: 'Әртүрлі бейнелердің үзінділерінен бір ролик құрастырыңыз: сілтемелерді қосып, әрқайсысын қиып, ретін қойыңыз.',
     premiumOnly: 'Монтаж Премиумда қолжетімді.',
     noVideo: 'Бұл сілтемеде бейне жоқ (фото немесе тек дыбыс).',
-    addPh: 'Бейне сілтемесі (бірнешеу болады)',
+    addPh: 'Бейне сілтемесі (бірнешеу болады)', vidAdd: '📁 Өз бейнеңізді қосу', vidUp: 'Бейне жүктелуде {0}%…',
     add: '＋ Қосу',
     empty: 'Әзірге бос. YouTube, TikTok, Instagram немесе басқа сервистегі бейне сілтемесін қойыңыз.',
     loading: 'Бейне туралы мәлімет алынуда…',
@@ -128,7 +128,7 @@ en: {
     lead: 'Make one video from pieces of different videos: add links, trim each one and put them in order.',
     premiumOnly: 'Montage is part of Premium.',
     noVideo: 'There is no video at this link (a photo or audio only).',
-    addPh: 'Video link (several are fine)',
+    addPh: 'Video link (several are fine)', vidAdd: '📁 Add your own video', vidUp: 'Uploading the video {0}%…',
     add: '＋ Add',
     empty: 'Nothing here yet. Paste a link to a video from YouTube, TikTok, Instagram or another service.',
     loading: 'Getting video details…',
@@ -464,6 +464,8 @@ const Montage = (() => {
             (isPremium() ? '' : '<p class="msg info">' + esc(mt('premiumOnly')) + ' <a href="/premium" data-nav="premium">' + esc(t('navPremium')) + '</a></p>') +
             '<form class="row mt-add" id="mt-add"><input id="mt-link" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" placeholder="' + esc(mt('addPh')) + '">' +
                 '<button class="btn btn-main" type="submit"><span>' + esc(mt('add')) + '</span></button></form>' +
+            '<div class="row mt-own"><label class="btn btn-plain mt-addline"><input type="file" id="mt-vfile" accept="video/*,.mkv,.mov" hidden>' + esc(mt('vidAdd')) + '</label>' +
+                '<span class="meta" id="mt-vup" hidden></span></div>' +
             stripHtml() +
             (S.clips.length ? '<ol class="mt-list" id="mt-list">' + S.clips.map(clipHtml).join('') + '</ol>' : '<p class="meta mt-empty">' + esc(mt('empty')) + '</p>') +
             (S.clips.length ? voicesHtml() + soundsHtml() + textsHtml() : '') +
@@ -675,6 +677,30 @@ const Montage = (() => {
         const ta = document.querySelector('.mt-line[data-vid="' + v.id + '"] textarea');
         if (ta) { ta.focus(); ta.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
     }
+    // Своё видео как фрагмент: файл ложится на сервер, фрагмент получает ссылку file:<id>.
+    function uploadVideo(file) {
+        const box = $('mt-vup');
+        const say = (msg, err) => { const b = $('mt-vup'); if (!b) return; b.hidden = false; b.classList.toggle('mt-err', !!err); b.textContent = msg; };
+        if (!box) return;
+        const max = (PLAN && PLAN.uploadMax) || 1024 * 1048576;
+        if (file.size > max) { say(t('upTooBig', Math.round(max / 1048576)), true); return; }
+        if (S.clips.length >= MAX) { show2(mt('max', MAX)); return; }
+        say(mt('vidUp', 0));
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/files/upload?name=' + encodeURIComponent(file.name));
+        const code = premiumCode();
+        if (code) xhr.setRequestHeader('X-Aiyru-Code', code);
+        xhr.upload.onprogress = e => { if (e.lengthComputable) say(mt('vidUp', Math.round(e.loaded * 100 / e.total))); };
+        xhr.onload = () => {
+            let d = {};
+            try { d = JSON.parse(xhr.responseText); } catch (_) {}
+            if (!d.link) { say(srv(d.error) || t('upFail'), true); return; }
+            if (!d.video) { say(mt('noVideo'), true); return; }
+            add([d.link], d.name || file.name);
+        };
+        xhr.onerror = () => say(t('upFail'), true);
+        xhr.send(file);
+    }
     function upload(file) {
         const box = $('mt-up');
         box.hidden = false;
@@ -792,6 +818,7 @@ const Montage = (() => {
         if (!page || !page.contains(e.target)) return;
         const el = e.target;
         if (el.id === 'mt-duck') { S.duck = el.checked; save(); return; }
+        if (el.id === 'mt-vfile') { if (el.files[0]) uploadVideo(el.files[0]); el.value = ''; return; }
         if (el.id === 'mt-file') { if (el.files[0]) upload(el.files[0]); el.value = ''; return; }
         if (el.id === 'mt-logo') { if (el.files[0]) uploadLogo(el.files[0]); el.value = ''; return; }
         if (el.id === 'mt-trans') { S.transition = el.checked ? 'fade' : ''; save(); return; }
