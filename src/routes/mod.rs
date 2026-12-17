@@ -14,6 +14,7 @@ use std::net::SocketAddr;
 
 mod safe_url;
 mod source;
+pub mod files;
 pub mod merge;
 pub mod montage;
 mod convert;

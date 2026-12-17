@@ -211,6 +211,8 @@ pub fn describe(plan: &Plan, client: &str) -> Value {
         "dub": crate::routes::dub::available(),
         // Можно ли получить текст из любого видео (распознавание речи).
         "stt": crate::routes::stt::available(),
+        // Самый большой свой файл, который можно загрузить, байт.
+        "uploadMax": crate::routes::files::max_upload(),
     })
 }
 

@@ -172,7 +172,8 @@ impl Project {
         let mut known = 0.0;
         for c in &mut self.clips {
             c.link = c.link.trim().to_string();
-            if !(c.link.starts_with("https://") || c.link.starts_with("http://")) || c.link.len() > 2048 {
+            let own = super::files::is_file_link(&c.link);
+            if !own && !(c.link.starts_with("https://") || c.link.starts_with("http://")) || c.link.len() > 2048 {
                 return Err("У фрагмента неверная ссылка.");
             }
             if !c.start.is_finite() || c.start < 0.0 {
@@ -344,6 +345,21 @@ pub fn media_from(v: &Value) -> Result<Media, String> {
 
 /// Получает свежие ссылки на файлы видео, как это делает главная страница.
 async fn resolve(state: &AppState, link: &str, quality: &str) -> Result<Media, String> {
+    // Своё видео, загруженное на сервер: ffmpeg читает его прямо с диска.
+    if super::files::is_file_link(link) {
+        let (path, name, video) = super::files::info_of(link).ok_or("error.files.gone")?;
+        if !video {
+            return Err("error.montage.no_video".into());
+        }
+        return Ok(Media {
+            video: path.to_string_lossy().into_owned(),
+            audio: None,
+            hls: false,
+            preview: Some(link.to_string()),
+            preview_silent: false,
+            title: Some(name),
+        });
+    }
     if blocklist::is_blocked(link) {
         return Err("error.api.content.blocked".into());
     }
@@ -952,6 +968,7 @@ fn link_error(code: &str) -> &'static str {
         "error.montage.no_video" => "по ссылке нет видео (фото или только звук)",
         "error.api.service.unsupported" | "error.api.link.unsupported" | "error.api.link.invalid" => "ссылка не поддерживается",
         c if c.contains("youtube.login") || c.contains("age") => "видео доступно только после входа в аккаунт",
+        "error.files.gone" => "файл больше не хранится на сервере, загрузите его снова",
         _ => "сервис не отдал видео",
     }
 }
@@ -1204,7 +1221,8 @@ pub async fn probe_handler(State(state): State<Arc<AppState>>, headers: HeaderMa
         return bad(StatusCode::FORBIDDEN, "Монтаж доступен в Премиуме.");
     }
     let link = req.link.trim();
-    if !(link.starts_with("https://") || link.starts_with("http://")) {
+    let own = super::files::is_file_link(link);
+    if !own && !(link.starts_with("https://") || link.starts_with("http://")) {
         return bad(StatusCode::BAD_REQUEST, "Неверная ссылка.");
     }
     let media = match resolve(&state, link, "720").await {
@@ -1219,7 +1237,7 @@ pub async fn probe_handler(State(state): State<Arc<AppState>>, headers: HeaderMa
         "preview": media.preview,
         "previewSilent": media.preview_silent,
         // Для кадров-подсказок, когда видео нельзя открыть в браузере.
-        "frames": media.video,
+        "frames": if own { link.to_string() } else { media.video.clone() },
     }))
     .into_response()
 }
@@ -1243,6 +1261,9 @@ fn parse_range(v: &str) -> Option<(u64, Option<u64>)> {
 // GET /montage/media?url=… — как /tunnel, но с перемоткой: плееру отдаются части файла.
 pub async fn media_handler(headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     let Some(url) = q.get("url") else { return StatusCode::BAD_REQUEST.into_response() };
+    if super::files::is_file_link(url) {
+        return super::files::serve(url, &headers).await;
+    }
     let (start, end) = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
@@ -1278,9 +1299,12 @@ pub async fn frame_handler(headers: HeaderMap, Query(q): Query<HashMap<String, S
     }
     let Some(url) = q.get("url") else { return StatusCode::BAD_REQUEST.into_response() };
     let t: f64 = q.get("t").and_then(|v| v.parse().ok()).filter(|t: &f64| t.is_finite() && *t >= 0.0).unwrap_or(0.0);
-    if safe_url::check(url).await.is_err() {
+    // Свой файл читается с диска сервера, ссылки — только с публичных адресов.
+    let own = super::files::path_of(url).map(|p| p.to_string_lossy().into_owned());
+    if own.is_none() && safe_url::check(url).await.is_err() {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let url = own.as_ref().unwrap_or(url);
     let mut cmd = tokio::process::Command::new(ffmpeg_path());
     cmd.args(["-hide_banner", "-loglevel", "error"]).args(input_args(url))
         .arg("-ss").arg(format!("{t:.2}")).arg("-i").arg(url)
