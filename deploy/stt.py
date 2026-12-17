@@ -1,7 +1,7 @@
 """Распознавание речи для Aiyru (faster-whisper): текст из любого видео.
 
 Задание JSON в stdin:
-{"model": "whisper/small", "audio": "/tmp/aiyru-x/audio.f32", "lang": "kk" или null}
+{"model": "whisper/kk-turbo", "audio": "/tmp/aiyru-x/audio.f32", "lang": "kk" или null}
 
 audio — звук 16 кГц, моно, float32 (его готовит ffmpeg в Aiyru, поэтому
 PyAV не нужен). В stdout по строке JSON на каждый кусок речи:
@@ -10,6 +10,29 @@ PyAV не нужен). В stdout по строке JSON на каждый кус
 import json
 import os
 import sys
+
+# Длинная фраза делится на строки субтитров не длиннее стольких секунд и знаков.
+MAX_SECONDS = 6.0
+MAX_CHARS = 84
+
+
+def lines(seg):
+    """Кусок речи → строки субтитров по границам слов."""
+    words = [w for w in (seg.words or []) if w.word.strip()]
+    if not words or (seg.end - seg.start <= MAX_SECONDS and len(seg.text.strip()) <= MAX_CHARS):
+        yield seg.start, seg.end, seg.text.strip()
+        return
+    cur, start = [], None
+    for w in words:
+        if start is None:
+            start = w.start
+        text = "".join(x.word for x in cur + [w]).strip()
+        if cur and (w.end - start > MAX_SECONDS or len(text) > MAX_CHARS):
+            yield start, cur[-1].end, "".join(x.word for x in cur).strip()
+            cur, start = [], w.start
+        cur.append(w)
+    if cur:
+        yield start, cur[-1].end, "".join(x.word for x in cur).strip()
 
 import numpy as np
 from faster_whisper import WhisperModel
@@ -26,12 +49,13 @@ def main() -> int:
         beam_size=1,
         vad_filter=True,
         condition_on_previous_text=False,
+        word_timestamps=True,
     )
     print(json.dumps({"lang": info.language}), flush=True)
-    for s in segments:
-        text = s.text.strip()
-        if text:
-            print(json.dumps({"s": round(s.start, 2), "e": round(s.end, 2), "t": text}, ensure_ascii=False), flush=True)
+    for seg in segments:
+        for start, end, text in lines(seg):
+            if text:
+                print(json.dumps({"s": round(start, 2), "e": round(end, 2), "t": text}, ensure_ascii=False), flush=True)
     return 0
 
 
