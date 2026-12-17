@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::{dub, stt, subtitles};
+use super::{dub, stt, subtitles, translate};
 
 fn yes() -> bool {
     true
@@ -24,15 +24,26 @@ const TG_STICKER_MAX: f64 = 2.9;
 /// Анимированный стикер WhatsApp: короткий, чтобы уложиться в 500 КБ.
 const WA_STICKER_MAX: f64 = 5.0;
 
-#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Default)]
 pub struct Subs {
-    /// Ссылка на дорожку субтитров YouTube (как в /subtitles).
+    /// Ссылка на дорожку субтитров YouTube (как в /subtitles). Пусто для автосубтитров.
+    #[serde(default)]
     pub url: String,
+    /// Автосубтитры: распознать речь самого видео (своё видео, TikTok, Instagram…).
+    #[serde(default)]
+    pub auto: bool,
+    /// Для автосубтитров: язык речи (kk, ru…). Пусто — определить самому.
+    pub lang: Option<String>,
     /// Перевести на этот язык (kk, ru, en…).
     pub tlang: Option<String>,
     /// Вшить в картинку. false — субтитры нужны только для озвучки.
     #[serde(default = "yes")]
     pub burn: bool,
+    /// Вид субтитров: "classic" (по умолчанию), "box", "yellow", "big".
+    pub style: Option<String>,
+    /// Для автосубтитров: ИИ расставит заглавные буквы и знаки препинания.
+    #[serde(default)]
+    pub fix: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Default, PartialEq)]
@@ -64,8 +75,8 @@ impl Effect {
             }
         }
         let subs = match self.subs {
-            Some(s) if !s.url.is_empty() => {
-                if subtitles::track_url(&s.url).is_none() {
+            Some(s) if !s.url.is_empty() || s.auto => {
+                if !s.auto && subtitles::track_url(&s.url).is_none() {
                     return Err("Неверная ссылка на субтитры.");
                 }
                 let tlang = s.tlang.filter(|l| !l.is_empty());
@@ -73,8 +84,20 @@ impl Effect {
                     if !(2..=8).contains(&l.len()) || !l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
                         return Err("Неверный язык перевода.");
                     }
+                    if s.auto && !translate::known_target(l) {
+                        return Err("Неверный язык перевода.");
+                    }
                 }
-                Some(Subs { url: s.url, tlang, burn: s.burn })
+                let lang = s.lang.filter(|l| !l.is_empty() && s.auto);
+                if lang.as_deref().map_or(false, |l| !stt::valid_lang(l)) {
+                    return Err("Неверный язык речи.");
+                }
+                let style = s.style.filter(|x| !x.is_empty() && x != "classic");
+                if style.as_deref().map_or(false, |x| !matches!(x, "box" | "yellow" | "big")) {
+                    return Err("Неизвестный вид субтитров.");
+                }
+                let url = if s.auto { String::new() } else { s.url };
+                Some(Subs { url, auto: s.auto, lang, tlang, burn: s.burn, style, fix: s.fix && s.auto })
             }
             _ => None,
         };
@@ -148,10 +171,8 @@ impl Effect {
             Some("gif") => (18, 12),
             _ => (17, 16),
         };
-        Some(format!(
-            "subtitles=filename=subs.srt:charenc=UTF-8:force_style='FontName=DejaVu Sans,FontSize={size},Bold=1,\
-             PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=1,Outline=2,Shadow=1,MarginV={margin}'"
-        ))
+        let style = self.subs.as_ref().and_then(|s| s.style.as_deref()).unwrap_or("classic");
+        Some(format!("subtitles=filename=subs.srt:charenc=UTF-8:force_style='{}'", ass_style(style, size, margin)))
     }
 
     /// Аргументы ffmpeg после входного файла.
@@ -217,6 +238,60 @@ impl Effect {
     }
 }
 
+/// Вид субтитров для libass (цвета — &HAABBGGRR, AA=00 непрозрачно).
+fn ass_style(style: &str, size: u32, margin: u32) -> String {
+    let font = "FontName=DejaVu Sans,Bold=1";
+    match style {
+        // Белый текст на полупрозрачной тёмной плашке.
+        "box" => format!("{font},FontSize={size},PrimaryColour=&H00FFFFFF,OutlineColour=&H90000000,BackColour=&H90000000,BorderStyle=3,Outline=5,Shadow=0,MarginV={margin}"),
+        // Жёлтый с чёрной обводкой, как в кино и на YouTube.
+        "yellow" => format!("{font},FontSize={size},PrimaryColour=&H0000E6FF,OutlineColour=&H00000000,BorderStyle=1,Outline=2,Shadow=1,MarginV={margin}"),
+        // Крупно, ЗАГЛАВНЫМИ, с толстой обводкой, ближе к середине кадра — как в Reels и TikTok.
+        "big" => format!(
+            "{font},FontSize={},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BorderStyle=1,Outline=3,Shadow=2,MarginV={}",
+            size * 3 / 2,
+            margin * 4
+        ),
+        _ => format!("{font},FontSize={size},PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,BackColour=&H80000000,BorderStyle=1,Outline=2,Shadow=1,MarginV={margin}"),
+    }
+}
+
+/// Язык голоса озвучки: kk_f2 → kk.
+fn voice_lang(voice: &str) -> &str {
+    voice.split('_').next().unwrap_or("")
+}
+
+/// Автосубтитры: речь самого файла → строки, при нужде перевод или знаки препинания.
+async fn auto_cues(input: &Path, dir: &Path, s: &Subs, dub: Option<&str>, progress: Arc<AtomicU64>) -> Result<Vec<subtitles::Cue>, String> {
+    let (cues, speech) = stt::transcribe_lang(input, dir, s.lang.as_deref(), progress).await?;
+    // Голос другого языка, чем речь: субтитры переводятся на язык голоса.
+    let mut to = s.tlang.clone();
+    if let Some(v) = dub {
+        let vl = voice_lang(v);
+        let have = to.as_deref().or(speech.as_deref());
+        if have != Some(vl) {
+            if to.is_some() {
+                return Err("язык голоса не совпадает с языком перевода".into());
+            }
+            to = Some(vl.to_string());
+        }
+    }
+    if to.as_deref().is_some_and(|t| Some(t) == speech.as_deref()) {
+        to = None; // переводить на тот же язык не нужно
+    }
+    if to.is_none() && !s.fix {
+        return Ok(cues);
+    }
+    if !translate::available() {
+        return Err(if to.is_some() {
+            "для перевода нужен ключ ANTHROPIC_API_KEY в .env".into()
+        } else {
+            "для знаков препинания нужен ключ ANTHROPIC_API_KEY в .env".into()
+        });
+    }
+    translate::cues(cues, to.as_deref()).await
+}
+
 /// Переносит субтитры на время готового файла: после обрезки или монтажа
 /// остались только куски `ranges` (мс), склеенные по порядку.
 fn remap(cues: Vec<subtitles::Cue>, ranges: &[(u64, Option<u64>)]) -> Vec<subtitles::Cue> {
@@ -252,7 +327,10 @@ pub async fn run(input: &Path, output: &Path, effect: &Effect, ranges: &[(u64, O
         return tokio::fs::write(output, subtitles::to_srt(&cues)).await.map_err(|e| e.to_string());
     }
     let mut cues = Vec::new();
-    if let Some(s) = &effect.subs {
+    if let Some(s) = effect.subs.as_ref().filter(|s| s.auto) {
+        // Файл уже обрезан: распознаём его самого, время сдвигать не нужно.
+        cues = auto_cues(input, dir, s, effect.dub.as_deref(), progress.clone()).await.map_err(|e| format!("автосубтитры: {e}"))?;
+    } else if let Some(s) = &effect.subs {
         let url = subtitles::track_url(&s.url).ok_or("неверная ссылка на субтитры")?;
         cues = remap(subtitles::fetch_cues(url, s.tlang.as_deref()).await.map_err(|(_, m)| m.to_string())?, ranges);
         if cues.is_empty() {
@@ -271,7 +349,13 @@ pub async fn run(input: &Path, output: &Path, effect: &Effect, ranges: &[(u64, O
         }
         input = dubbed;
     }
-    if effect.subs.as_ref().map_or(false, |s| s.burn) {
+    if let Some(s) = effect.subs.as_ref().filter(|s| s.burn) {
+        // Крупный вид — заглавными буквами, как в коротких роликах.
+        if s.style.as_deref() == Some("big") {
+            for c in &mut cues {
+                c.text = c.text.to_uppercase();
+            }
+        }
         tokio::fs::write(dir.join("subs.srt"), subtitles::to_srt(&cues)).await.map_err(|e| e.to_string())?;
     }
     encode(&input, output, effect, progress).await
@@ -327,7 +411,7 @@ mod tests {
     fn fx(kind: Option<&str>, subs: Option<&str>) -> Effect {
         Effect {
             kind: kind.map(str::to_string),
-            subs: subs.map(|u| Subs { url: u.to_string(), tlang: Some("kk".into()), burn: true }),
+            subs: subs.map(|u| Subs { url: u.to_string(), tlang: Some("kk".into()), burn: true, ..Default::default() }),
             dub: None,
             lang: None,
         }
@@ -349,10 +433,10 @@ mod tests {
         assert!(dubbed(None, None).validated().is_err());
         assert!(dubbed(Some("gif"), Some(TRACK)).validated().is_err());
         assert!(Effect { dub: Some("xx".into()), ..fx(None, Some(TRACK)) }.validated().is_err());
-        let only_voice = Effect { subs: Some(Subs { url: TRACK.into(), tlang: None, burn: false }), ..dubbed(Some("vertical"), None) };
+        let only_voice = Effect { subs: Some(Subs { url: TRACK.into(), tlang: None, burn: false, ..Default::default() }), ..dubbed(Some("vertical"), None) };
         assert!(only_voice.validated().unwrap().unwrap().subs_filter().is_none());
         // Субтитры без вшивания и без озвучки ничего не делают.
-        let idle = Effect { subs: Some(Subs { url: TRACK.into(), tlang: None, burn: false }), ..fx(None, None) };
+        let idle = Effect { subs: Some(Subs { url: TRACK.into(), tlang: None, burn: false, ..Default::default() }), ..fx(None, None) };
         assert_eq!(idle.validated(), Ok(None));
         // Текст из видео: только язык речи, субтитры и голос не нужны.
         let tr = Effect { lang: Some("kk".into()), ..fx(Some("transcript"), Some(TRACK)) }.validated().unwrap().unwrap();
@@ -407,5 +491,28 @@ mod tests {
             }
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auto_subtitles() {
+        let auto = |style: Option<&str>, tlang: Option<&str>, lang: Option<&str>| Effect {
+            subs: Some(Subs { auto: true, burn: true, style: style.map(str::to_string), tlang: tlang.map(str::to_string), lang: lang.map(str::to_string), fix: true, ..Default::default() }),
+            ..Default::default()
+        };
+        let ok = auto(Some("big"), Some("ru"), Some("kk")).validated().unwrap().unwrap();
+        let s = ok.subs.as_ref().unwrap();
+        assert!(s.auto && s.fix && s.url.is_empty() && s.style.as_deref() == Some("big"));
+        assert!(ok.subs_filter().unwrap().contains("FontSize=25"));
+        assert!(auto(Some("neon"), None, None).validated().is_err());
+        assert!(auto(None, Some("xx"), None).validated().is_err());
+        assert!(auto(None, None, Some("KK")).validated().is_err());
+        // Озвучка автосубтитров без вшивания.
+        let mut voice = auto(None, None, None);
+        voice.subs.as_mut().unwrap().burn = false;
+        voice.dub = Some("kk_f2".into());
+        assert!(voice.validated().unwrap().is_some());
+        assert_eq!(voice_lang("ru_child"), "ru");
+        assert!(ass_style("box", 17, 16).contains("BorderStyle=3"));
+        assert!(ass_style("yellow", 17, 16).contains("&H0000E6FF"));
     }
 }

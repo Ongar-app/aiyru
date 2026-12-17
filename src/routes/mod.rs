@@ -23,6 +23,7 @@ pub mod dub;
 pub mod stt;
 pub mod subtitles;
 pub mod summary;
+mod translate;
 pub mod assets;
 mod blocklist;
 pub mod weather;

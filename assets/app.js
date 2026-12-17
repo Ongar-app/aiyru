@@ -274,6 +274,7 @@ function drawPlan() {
     });
     drawPremiumPage();
     drawEditBox();
+    drawAuto();
     drawFx();
     // Монтаж рисуется раньше, чем приходит тариф: перерисовать, иначе висит «только в Премиуме».
     if (typeof Montage !== 'undefined' && !$('view-montage').hidden) Montage.draw();
@@ -397,10 +398,61 @@ $('edit-box').addEventListener('change', e => { if (e.target.matches('input, sel
 // Что делать с субтитрами YouTube: { idx, url, tlang, burn, dub } или null.
 let burn = null;
 const FX_EXT = { gif: 'gif', sticker_tg: 'webm', sticker_wa: 'webp' };
+// Автосубтитры: речь самого видео распознаётся на сервере. Работают для любого
+// видео, а для своего файла это единственный способ получить субтитры.
+function currentAuto() {
+    if (!PLAN || !PLAN.stt || $('as-box').hidden) return null;
+    const burnOn = $('as-burn').checked;
+    const dub = ($('as-dub') && $('as-dub').value) || null;
+    if (!burnOn && !dub) return null;
+    return {
+        auto: true, burn: burnOn, dub,
+        lang: $('as-lang').value || null,
+        tlang: (PLAN.ai && $('as-tl').value) || null,
+        style: ($('form').querySelector('input[name=as-style]:checked') || {}).value || null,
+        fix: !!(PLAN.ai && $('as-fix').checked),
+    };
+}
+// Голоса автосубтитров: под язык перевода или речи; с ИИ — все (перевод сделается сам).
+function fillAutoDub() {
+    const voices = (PLAN && PLAN.dub) || [];
+    const sel = $('as-dub');
+    $('as-dub-box').hidden = !voices.length;
+    if (!voices.length) return;
+    const keep = sel.value;
+    const lang = (PLAN.ai && $('as-tl').value) || $('as-lang').value;
+    const crown = isPremium() ? '' : ' 👑';
+    sel.innerHTML = '<option value="">' + esc(t('dubNone')) + '</option>' + voiceOptions(voices, PLAN.ai && !$('as-tl').value ? '' : lang, keep, crown);
+    if (keep && sel.value !== keep) sel.value = '';
+    $('as-listen').hidden = !sel.value;
+}
+function drawAuto() {
+    $('as-box').hidden = !(PLAN && PLAN.stt && FFMPEG);
+    if ($('as-box').hidden) return;
+    $('as-crown').hidden = isPremium();
+    $('as-tl-box').hidden = !PLAN.ai;
+    $('as-fix-box').hidden = !PLAN.ai;
+    $('as-styles').hidden = !$('as-burn').checked;
+    fillAutoDub();
+}
+['as-burn', 'as-lang', 'as-tl', 'as-fix', 'as-dub'].forEach(id => $(id).addEventListener('change', () => {
+    if (id === 'as-lang' || id === 'as-tl') fillAutoDub();
+    if (id === 'as-burn') $('as-styles').hidden = !$('as-burn').checked;
+    $('as-listen').hidden = !$('as-dub').value;
+    drawFx();
+    redrawResult();
+}));
+$('form').querySelectorAll('input[name=as-style]').forEach(r => r.addEventListener('change', () => { drawFx(); redrawResult(); }));
+$('as-listen').addEventListener('click', () => playVoice($('as-dub').value));
+
 function currentFx() {
     const kind = ($('form').querySelector('input[name=fx]:checked') || {}).value || '';
     const mode = $('form').querySelector('input[name=mode]:checked').value;
-    const subs = burn && (burn.burn || burn.dub) ? burn : null;
+    const yt = burn && (burn.burn || burn.dub) ? burn : null;
+    // Субтитры YouTube важнее автосубтитров: они уже готовы и точнее.
+    const auto = yt ? null : currentAuto();
+    $('as-note').textContent = yt && $('as-box').open && ($('as-burn').checked || $('as-dub').value) ? t('asYt') : '';
+    const subs = yt || auto;
     // Текст из видео: только язык речи, работает и для «Только звук».
     if (kind === 'transcript') {
         const n = PLAN && !PLAN.premium ? t('fxPremium') : '';
@@ -418,7 +470,9 @@ function currentFx() {
     if (note || (!kind && !subs)) return null;
     return {
         kind: kind || null,
-        subs: subs ? { url: subs.url, tlang: subs.tlang || null, burn: !!subs.burn } : null,
+        subs: !subs ? null : subs.auto
+            ? { auto: true, lang: subs.lang, tlang: subs.tlang, burn: subs.burn, style: subs.style, fix: subs.fix }
+            : { url: subs.url, tlang: subs.tlang || null, burn: !!subs.burn },
         dub: subs && subs.dub ? subs.dub : null,
     };
 }
@@ -443,7 +497,9 @@ function drawFx() {
     const tr = $('form').querySelector('input[name=fx][value=transcript]');
     if (tr.checked && $('fx-tr').hidden) $('form').querySelector('input[name=fx][value=""]').checked = true;
     $('fx-lang-box').hidden = !tr.checked;
-    $('fx-box').classList.toggle('on', !!currentFx());
+    const fx = currentFx();
+    $('fx-box').classList.toggle('on', !!(fx && fx.kind));
+    $('as-box').classList.toggle('on', !!(fx && fx.subs && fx.subs.auto));
 }
 // Перерисовать кнопки результата под новый выбор, если сейчас ничего не качается.
 function redrawResult() {

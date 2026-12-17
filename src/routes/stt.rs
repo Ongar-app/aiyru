@@ -50,6 +50,11 @@ pub fn valid_lang(l: &str) -> bool {
 
 /// Распознаёт речь в файле. В `progress` пишет, до какой миллисекунды дошло.
 pub async fn transcribe(input: &Path, dir: &Path, lang: Option<&str>, progress: Arc<AtomicU64>) -> Result<Vec<Cue>, String> {
+    transcribe_lang(input, dir, lang, progress).await.map(|(cues, _)| cues)
+}
+
+/// То же, и язык речи: заданный или тот, что определил распознаватель.
+pub async fn transcribe_lang(input: &Path, dir: &Path, lang: Option<&str>, progress: Arc<AtomicU64>) -> Result<(Vec<Cue>, Option<String>), String> {
     if !available() {
         return Err("распознавание речи не установлено на сервере".into());
     }
@@ -94,18 +99,21 @@ pub async fn transcribe(input: &Path, dir: &Path, lang: Option<&str>, progress: 
     let stdout = child.stdout.take();
     let read = async {
         let mut cues = Vec::new();
+        let mut found = None;
         if let Some(out) = stdout {
             let mut lines = BufReader::new(out).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 if let Some(c) = parse_line(&line) {
                     progress.store(c.end_ms, Ordering::Relaxed);
                     cues.push(c);
+                } else if found.is_none() {
+                    found = parse_lang(&line);
                 }
             }
         }
-        cues
+        (cues, found)
     };
-    let (cues, out) = tokio::join!(read, child.wait_with_output());
+    let ((cues, found), out) = tokio::join!(read, child.wait_with_output());
     let _ = tokio::fs::remove_file(&audio).await;
     let out = out.map_err(|e| e.to_string())?;
     if !out.status.success() {
@@ -116,7 +124,40 @@ pub async fn transcribe(input: &Path, dir: &Path, lang: Option<&str>, progress: 
     if cues.is_empty() {
         return Err("речь не найдена".into());
     }
-    Ok(cues)
+    let found = by_letters(&cues, found.as_deref()).or(found);
+    Ok((cues, lang.map(str::to_string).or(found)))
+}
+
+/// Казахская модель часто называет язык неверно (казахскую речь — en),
+/// поэтому язык кириллического текста узнаём по буквам: ә, ғ, қ, ң, ө, ұ, ү, һ
+/// есть только в казахском; кириллица без них — русский. Другие кириллические
+/// языки (украинский, киргизский…) модель называет сама, их не трогаем.
+fn by_letters(cues: &[Cue], found: Option<&str>) -> Option<String> {
+    const OTHER: [&str; 11] = ["uk", "be", "bg", "sr", "mk", "ky", "uz", "tg", "mn", "tt", "ba"];
+    if found.is_some_and(|f| OTHER.contains(&f)) {
+        return None;
+    }
+    let (mut letters, mut cyr, mut kk) = (0usize, 0usize, 0usize);
+    for ch in cues.iter().flat_map(|c| c.text.chars()).filter(|c| c.is_alphabetic()) {
+        letters += 1;
+        if ('\u{0400}'..='\u{04FF}').contains(&ch) {
+            cyr += 1;
+            if "әғқңөұүһӘҒҚҢӨҰҮҺ".contains(ch) {
+                kk += 1;
+            }
+        }
+    }
+    if letters == 0 || cyr * 2 < letters {
+        return None;
+    }
+    // В казахском тексте такие буквы — примерно каждая десятая; 1% отсекает случайные.
+    Some(if kk * 100 >= cyr { "kk" } else { "ru" }.to_string())
+}
+
+/// Первая строка помощника: {"lang": "kk"}.
+fn parse_lang(line: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(line).ok()?;
+    v.get("lang")?.as_str().filter(|l| valid_lang(l)).map(str::to_string)
 }
 
 /// Строка помощника: {"s": 1.2, "e": 3.4, "t": "текст"}.
@@ -140,6 +181,13 @@ mod tests {
     fn parses_helper_lines() {
         assert_eq!(parse_line(r#"{"s": 1.25, "e": 3.5, "t": " Сәлем "}"#), Some(Cue { start_ms: 1250, end_ms: 3500, text: "Сәлем".into() }));
         assert_eq!(parse_line(r#"{"lang": "kk"}"#), None);
+        assert_eq!(parse_lang(r#"{"lang": "kk"}"#), Some("kk".into()));
+        let cue = |t: &str| Cue { start_ms: 0, end_ms: 1, text: t.into() };
+        assert_eq!(by_letters(&[cue("тағамдарында негізінен нан көкөністер және ет")], Some("en")), Some("kk".into()));
+        assert_eq!(by_letters(&[cue("сафари это вероятно самая большая приманка")], Some("ru")), Some("ru".into()));
+        assert_eq!(by_letters(&[cue("hello world")], Some("en")), None);
+        assert_eq!(by_letters(&[cue("сафари це, мабуть, найбільша приманка")], Some("uk")), None);
+        assert_eq!(parse_lang(r#"{"s": 1, "t": "x"}"#), None);
         assert_eq!(parse_line("мусор"), None);
         assert!(valid_lang("kk") && !valid_lang("KK") && !valid_lang("k"));
     }
