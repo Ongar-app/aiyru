@@ -1,7 +1,10 @@
 //! Текст из любого видео (Премиум): распознавание речи faster-whisper прямо на сервере.
 //! Нужно, когда у видео нет субтитров: TikTok, Instagram, VK, свои записи.
 //!
-//! install.sh ставит faster-whisper в piper-venv/ и модель в whisper/small.
+//! install.sh ставит faster-whisper в piper-venv/ и модель в whisper/kk-turbo:
+//! Whisper Large-v3 Turbo, дообученная на казахской речи (на FLEURS ошибок в словах
+//! 7,5% против 74% у прежней small; русский тоже распознаёт лучше, 7% против 11%).
+//! Пока новая модель не скачана, работает прежняя whisper/small.
 //! Пути и модель можно поменять: PIPER_PYTHON, STT_SCRIPT, WHISPER_MODEL.
 
 use std::path::{Path, PathBuf};
@@ -24,7 +27,15 @@ fn script() -> PathBuf {
     env_path("STT_SCRIPT", "deploy/stt.py")
 }
 fn model() -> PathBuf {
-    env_path("WHISPER_MODEL", "whisper/small")
+    if let Ok(m) = std::env::var("WHISPER_MODEL") {
+        return PathBuf::from(m);
+    }
+    let kk = PathBuf::from("whisper/kk-turbo");
+    if kk.join("model.bin").exists() {
+        kk
+    } else {
+        PathBuf::from("whisper/small")
+    }
 }
 
 /// Установлено ли распознавание речи на этом сервере.

@@ -100,19 +100,34 @@ step "5+ Озвучка перевода: Piper и голоса (первый р
   done
 ) || echo "Озвучка не установилась (можно запустить скрипт ещё раз позже)." >&2
 
-step "5+ Текст из видео: распознавание речи faster-whisper (первый раз ~500 МБ)"
+step "5+ Текст из видео: распознавание речи faster-whisper (первый раз ~800 МБ)"
 (
   set -e
   "$APP_DIR/piper-venv/bin/pip" install -q --upgrade "faster-whisper>=1.1,<2"
+  # Казахская модель: Whisper Large-v3 Turbo, дообученная на 1500 часах казахской речи
+  # (shyngys879/kazakh-whisper-large-v3-turbo, Apache-2.0), в формате faster-whisper (int8).
+  # На казахском ошибок в словах в 10 раз меньше, чем у прежней small, на русском тоже меньше.
+  # Файл model.bin проверен: он байт в байт совпадает с нашей собственной конверсией
+  # оригинала (ct2-transformers-converter --quantization int8), поэтому берём его по
+  # точной версии и сверяем контрольную сумму.
   # Модель качаем обычным curl: так не нужен вход на Hugging Face.
-  W="$APP_DIR/whisper/small"
+  REPO="https://huggingface.co/d1nagul00/kazakh-whisper-turbo-ct2/resolve/a9c9cf93b8eed200a9b3f8eb5ab8cca3af2aaa8f"
+  SUM="e25e148034d904fe85befdf753e682744e5eb95cefc545388d706d2c3315e51b"
+  W="$APP_DIR/whisper/kk-turbo"
   mkdir -p "$W"
-  for f in config.json model.bin tokenizer.json vocabulary.txt; do
+  for f in config.json preprocessor_config.json tokenizer.json vocabulary.json model.bin; do
     if [ ! -s "$W/$f" ]; then
-      curl -fsSL -o "$W/$f.part" "https://huggingface.co/Systran/faster-whisper-small/resolve/main/$f"
+      curl -fsSL -o "$W/$f.part" "$REPO/$f"
+      if [ "$f" = model.bin ] && [ "$(sha256sum "$W/$f.part" | cut -d' ' -f1)" != "$SUM" ]; then
+        rm -f "$W/$f.part"
+        echo "Модель распознавания скачалась с ошибкой (не совпала контрольная сумма)." >&2
+        exit 1
+      fi
       mv "$W/$f.part" "$W/$f"
     fi
   done
+  # Прежняя модель small больше не нужна: освобождаем ~500 МБ.
+  rm -rf "$APP_DIR/whisper/small"
 ) || echo "Распознавание речи не установилось (можно запустить скрипт ещё раз позже)." >&2
 
 step "6/7 Настройки и автозапуск"
