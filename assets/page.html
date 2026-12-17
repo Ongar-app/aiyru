@@ -404,6 +404,14 @@
         .fx-row { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; margin-top: 10px; }
         .fx-row label { position: relative; display: flex; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--field-solid); font-weight: 600; font-size: 14.5px; cursor: pointer; }
         .fx-row input { position: absolute; opacity: 0; pointer-events: none; }
+        /* Образцы вида автосубтитров. */
+        .as-chk { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-weight: 600; }
+        .as-chk[hidden], #as-dub-box[hidden], #as-tl-box[hidden], #as-box[hidden] { display: none; }
+        .as-pv { display: inline-flex; align-items: center; justify-content: center; min-width: 38px; height: 28px; padding: 0 6px; border-radius: 8px; background: #6b7f99; font: 800 15px/1 "DejaVu Sans", sans-serif; color: #fff; }
+        .as-classic { text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; }
+        .as-pv.as-box { box-shadow: inset 0 0 0 4px #6b7f99; background: rgba(0,0,0,.75); }
+        .as-yellow { color: #FFE600; text-shadow: -1px -1px 0 #000, 1px -1px 0 #000, -1px 1px 0 #000, 1px 1px 0 #000; }
+        .as-big { font-size: 17px; letter-spacing: .5px; text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000; }
         .fx-row label:has(input:checked) { border-color: var(--violet-l); background: color-mix(in srgb, var(--violet) 14%, var(--field-solid)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--violet) 35%, transparent); }
         .fx-row label:has(input:focus-visible) { outline: 2px solid var(--cyan); }
         .fx-ic { font-size: 20px; }
@@ -815,6 +823,44 @@
                                         </label>
                                         <p class="meta" data-i18n="fxHint"></p>
                                         <p class="meta edit-note" id="fx-note"></p>
+                                    </details>
+                                    <details class="edit-box" id="as-box" hidden>
+                                        <summary>💬 <span data-i18n="asTitle"></span> <span class="crown" id="as-crown">👑</span></summary>
+                                        <p class="meta" data-i18n="asHint"></p>
+                                        <label class="as-chk"><input type="checkbox" id="as-burn"> <span data-i18n="asBurn"></span></label>
+                                        <div class="fx-row as-styles" role="radiogroup" id="as-styles">
+                                            <label><input type="radio" name="as-style" value="" checked><span class="as-pv as-classic">Aa</span><span data-i18n="stClassic"></span></label>
+                                            <label><input type="radio" name="as-style" value="box"><span class="as-pv as-box">Aa</span><span data-i18n="stBox"></span></label>
+                                            <label><input type="radio" name="as-style" value="yellow"><span class="as-pv as-yellow">Aa</span><span data-i18n="stYellow"></span></label>
+                                            <label><input type="radio" name="as-style" value="big"><span class="as-pv as-big">AA</span><span data-i18n="stBig"></span></label>
+                                        </div>
+                                        <div class="options">
+                                            <label class="fx-lang"><span data-i18n="asLang"></span>
+                                                <select id="as-lang">
+                                                    <option value="" data-i18n="fxLangAuto"></option>
+                                                    <option value="kk">Қазақша</option>
+                                                    <option value="ru">Русский</option>
+                                                    <option value="en">English</option>
+                                                </select>
+                                            </label>
+                                            <label class="fx-lang" id="as-tl-box" hidden><span data-i18n="asTl"></span>
+                                                <select id="as-tl">
+                                                    <option value="" data-i18n="asTlNone"></option>
+                                                    <option value="kk">Қазақша</option>
+                                                    <option value="ru">Русский</option>
+                                                    <option value="en">English</option>
+                                                    <option value="tr">Türkçe</option>
+                                                    <option value="uz">Oʻzbekcha</option>
+                                                    <option value="ky">Кыргызча</option>
+                                                </select>
+                                            </label>
+                                        </div>
+                                        <label class="as-chk" id="as-fix-box" hidden><input type="checkbox" id="as-fix"> <span data-i18n="asFix"></span></label>
+                                        <div class="options" id="as-dub-box" hidden>
+                                            <label class="fx-lang">🗣 <span data-i18n="asDub"></span> <select id="as-dub"></select></label>
+                                            <button type="button" class="btn btn-plain vo-listen" id="as-listen" hidden>▶ <span data-i18n="voListen"></span></button>
+                                        </div>
+                                        <p class="meta edit-note" id="as-note"></p>
                                     </details>
                                     </div>
                                     <button id="go" class="btn btn-main go-big off" type="submit"><span id="go-text" data-i18n="download"></span></button>

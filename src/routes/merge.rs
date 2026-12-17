@@ -447,6 +447,8 @@ async fn apply_effect(id: &str) {
             tracing::warn!("merge[{}]: обработка не удалась: {}", id, e);
             let msg = if effect.is_transcript() {
                 format!("Не удалось получить текст: {e}.")
+            } else if let Some(why) = e.strip_prefix("автосубтитры: ") {
+                format!("Не удалось сделать автосубтитры: {why}.")
             } else if e.starts_with("озвучка") {
                 format!("Не удалось озвучить: {e}.")
             } else if e.contains("субтитр") || e.contains("YouTube") {

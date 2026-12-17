@@ -170,6 +170,67 @@ pub async fn handler(headers: HeaderMap, Json(req): Json<SummaryRequest>) -> Res
     Json(json!({ "summary": summary })).into_response()
 }
 
+/// Один запрос к Claude для других частей Aiyru (перевод субтитров).
+/// `schema` — JSON Schema ответа (structured outputs): тогда ответ — ровно такой JSON.
+/// Ошибки — по-русски, для пользователя.
+pub async fn ask(system: &str, prompt: &str, max_tokens: u32, schema: Option<Value>) -> Result<String, String> {
+    let key = api_key().ok_or("нужен ключ ANTHROPIC_API_KEY в .env")?;
+    let http = reqwest::Client::builder().timeout(Duration::from_secs(300)).build().map_err(|_| "ошибка сети".to_string())?;
+    let mut output_config = json!({ "effort": "low" });
+    if let Some(schema) = schema {
+        output_config["format"] = json!({ "type": "json_schema", "schema": schema });
+    }
+    let body = json!({
+        "model": model(),
+        "max_tokens": max_tokens,
+        "system": system,
+        "messages": [{ "role": "user", "content": prompt }],
+        "output_config": output_config,
+        "fallbacks": "default",
+    });
+    let res = http
+        .post("https://api.anthropic.com/v1/messages")
+        .header("x-api-key", key)
+        .header("anthropic-version", "2026-10-21")
+        .header("anthropic-beta", "server-side-fallback-2026-07-01")
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| {
+            tracing::warn!("Claude: Anthropic API не ответил: {e}");
+            "сервис ИИ не ответил, попробуйте позже".to_string()
+        })?;
+    let status = res.status();
+    let v: Value = res.json().await.unwrap_or(Value::Null);
+    if !status.is_success() {
+        let msg = v.pointer("/error/message").and_then(|m| m.as_str()).unwrap_or("");
+        tracing::warn!("Claude: Anthropic API ответил {status}: {msg}");
+        return Err(match status.as_u16() {
+            401 | 403 => "ключ ANTHROPIC_API_KEY не подходит".into(),
+            429 => "слишком много запросов к ИИ, попробуйте через минуту".into(),
+            400 if msg.contains("credit") => "на счёте Anthropic закончились деньги".into(),
+            _ => "сервис ИИ ответил ошибкой".into(),
+        });
+    }
+    match v.get("stop_reason").and_then(|s| s.as_str()) {
+        Some("refusal") => return Err("ИИ отказался обрабатывать этот текст".into()),
+        Some("max_tokens") => return Err("ответ ИИ оборвался".into()),
+        _ => {}
+    }
+    if let Some(u) = v.get("usage") {
+        tracing::info!(
+            "Claude: токены вход {} / выход {}",
+            u.get("input_tokens").and_then(|x| x.as_u64()).unwrap_or(0),
+            u.get("output_tokens").and_then(|x| x.as_u64()).unwrap_or(0)
+        );
+    }
+    let text = answer_text(&v);
+    if text.is_empty() {
+        return Err("ИИ вернул пустой ответ".into());
+    }
+    Ok(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
