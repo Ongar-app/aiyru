@@ -79,7 +79,7 @@ step "5/7 Сборка (первый раз 5–20 минут)"
 cd "$APP_DIR"
 cargo build --release
 
-step "5+ Озвучка перевода: Piper и голоса (первый раз ~300 МБ)"
+step "5+ Озвучка: Piper и голоса (первый раз ~450 МБ)"
 # Ошибка здесь не мешает остальному: без голосов кнопка озвучки просто не появится.
 (
   set -e
@@ -89,7 +89,8 @@ step "5+ Озвучка перевода: Piper и голоса (первый р
   "$APP_DIR/piper-venv/bin/pip" install -q --upgrade "piper-tts>=1.3,<2"
   mkdir -p "$APP_DIR/voices"
   HF="https://huggingface.co/rhasspy/piper-voices/resolve/main"
-  for v in kk/kk_KZ/issai/high/kk_KZ-issai-high ru/ru_RU/irina/medium/ru_RU-irina-medium ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium; do
+  for v in kk/kk_KZ/issai/high/kk_KZ-issai-high ru/ru_RU/irina/medium/ru_RU-irina-medium ru/ru_RU/dmitri/medium/ru_RU-dmitri-medium \
+           ru/ru_RU/denis/medium/ru_RU-denis-medium ru/ru_RU/ruslan/medium/ru_RU-ruslan-medium; do
     name="$(basename "$v")"
     for ext in onnx onnx.json; do
       if [ ! -s "$APP_DIR/voices/$name.$ext" ]; then

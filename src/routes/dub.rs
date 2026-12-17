@@ -24,15 +24,40 @@ struct VoiceFile {
     id: &'static str,
     file: &'static str,
     speaker: Option<u32>,
+    /// Выше (больше 1) или ниже голос, чем у диктора; темп речи не меняется.
+    pitch: f32,
 }
 
-/// Голоса: язык_пол. Казахские — из многоголосой модели ISSAI (KazakhTTS).
+const KK: &str = "kk_KZ-issai-high.onnx";
+const IRINA: &str = "ru_RU-irina-medium.onnx";
+const DMITRI: &str = "ru_RU-dmitri-medium.onnx";
+
+const fn v(id: &'static str, file: &'static str, speaker: Option<u32>, pitch: f32) -> VoiceFile {
+    VoiceFile { id, file, speaker, pitch }
+}
+
+/// Голоса: язык_вид[номер]. f — женский, m — мужской, child — детский, deep — низкий.
+/// Казахские — все шесть дикторов многоголосой модели ISSAI (KazakhTTS и KazakhTTS2),
+/// русские — четыре голоса Piper. Детский и низкий получаются сдвигом высоты голоса.
 const VOICES: &[VoiceFile] = &[
-    VoiceFile { id: "kk_f", file: "kk_KZ-issai-high.onnx", speaker: Some(3) },
-    VoiceFile { id: "kk_m", file: "kk_KZ-issai-high.onnx", speaker: Some(1) },
-    VoiceFile { id: "ru_f", file: "ru_RU-irina-medium.onnx", speaker: None },
-    VoiceFile { id: "ru_m", file: "ru_RU-dmitri-medium.onnx", speaker: None },
+    v("kk_f", KK, Some(3), 1.0),  // KazakhTTS F1 (Raya)
+    v("kk_f2", KK, Some(4), 1.0), // KazakhTTS2 F1
+    v("kk_f3", KK, Some(5), 1.0), // KazakhTTS2 F2
+    v("kk_f4", KK, Some(2), 1.0), // KazakhTTS2 F3
+    v("kk_m", KK, Some(1), 1.0),  // KazakhTTS M1 (Iseke)
+    v("kk_m2", KK, Some(0), 1.0), // KazakhTTS2 M2
+    v("kk_child", KK, Some(3), CHILD),
+    v("kk_deep", KK, Some(1), DEEP),
+    v("ru_f", IRINA, None, 1.0),
+    v("ru_m", DMITRI, None, 1.0),
+    v("ru_m2", "ru_RU-denis-medium.onnx", None, 1.0),
+    v("ru_m3", "ru_RU-ruslan-medium.onnx", None, 1.0),
+    v("ru_child", IRINA, None, CHILD),
+    v("ru_deep", DMITRI, None, DEEP),
 ];
+/// Во сколько раз выше детский голос и ниже низкий.
+const CHILD: f32 = 1.32;
+const DEEP: f32 = 0.86;
 
 fn env_path(name: &str, default: &str) -> PathBuf {
     std::env::var(name).map(PathBuf::from).unwrap_or_else(|_| PathBuf::from(default))
@@ -300,7 +325,95 @@ async fn render_phrases(list: &[Phrase], voice_id: &str, dir: &Path, name: &str)
     }
     w.finish().map_err(|e| e.to_string())?;
     let _ = tokio::fs::remove_dir_all(&tts).await;
+    if (v.pitch - 1.0).abs() > 0.01 {
+        shift_pitch(&out, rate, v.pitch).await?;
+    }
     Ok(out)
+}
+
+/// Фильтр ffmpeg: голос выше или ниже в `pitch` раз, длина та же.
+fn pitch_filter(rate: u32, pitch: f32) -> String {
+    format!("asetrate={},aresample={rate},atempo={:.4}", (rate as f32 * pitch).round() as u32, 1.0 / pitch)
+}
+
+/// Делает голос выше или ниже, не меняя темпа: реплики остаются на своих местах.
+async fn shift_pitch(wav: &Path, rate: u32, pitch: f32) -> Result<(), String> {
+    let tmp = wav.with_extension("pitch.wav");
+    let out = tokio::process::Command::new(super::merge::ffmpeg_path())
+        .args(["-hide_banner", "-loglevel", "error", "-y", "-i"])
+        .arg(wav)
+        .arg("-af")
+        .arg(pitch_filter(rate, pitch))
+        .args(["-c:a", "pcm_s16le"])
+        .arg(&tmp)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .map_err(|e| format!("ffmpeg не запускается: {e}"))?;
+    if !out.status.success() {
+        let _ = tokio::fs::remove_file(&tmp).await;
+        return Err("не удалось изменить высоту голоса".into());
+    }
+    tokio::fs::rename(&tmp, wav).await.map_err(|e| e.to_string())
+}
+
+// GET /voices/sample?voice=kk_f2 — послушать голос перед выбором.
+pub async fn sample_handler(axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>) -> axum::response::Response {
+    use axum::http::{header, StatusCode};
+    use axum::response::IntoResponse;
+    let id = q.get("voice").map(String::as_str).unwrap_or("");
+    if !known(id) {
+        return (StatusCode::BAD_REQUEST, "Неизвестный голос.").into_response();
+    }
+    if !available().contains(&id) {
+        return (StatusCode::SERVICE_UNAVAILABLE, "Озвучка не установлена на сервере.").into_response();
+    }
+    match sample(id).await {
+        Ok(p) => match tokio::fs::read(&p).await {
+            Ok(bytes) => ([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "public, max-age=86400")], bytes).into_response(),
+            Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        },
+        Err(e) => {
+            tracing::warn!("dub: образец голоса {id}: {e}");
+            (StatusCode::SERVICE_UNAVAILABLE, format!("Не удалось озвучить: {e}.")).into_response()
+        }
+    }
+}
+
+/// Короткая фраза, которой голос представляется при выборе.
+fn sample_text(id: &str) -> &'static str {
+    if id.starts_with("kk") {
+        "Сәлеметсіз бе! Бұл менің дауысым. Бейнеңізді қазақ тілінде дыбыстап беремін."
+    } else {
+        "Здравствуйте! Это мой голос. Я озвучу ваше видео на русском языке."
+    }
+}
+
+/// Образец голоса (WAV): делается один раз и дальше берётся с диска.
+pub async fn sample(id: &str) -> Result<PathBuf, String> {
+    if !known(id) {
+        return Err("неизвестный голос".into());
+    }
+    let dir = std::env::temp_dir().join("aiyru-voice-samples");
+    let path = dir.join(format!("{id}.wav"));
+    if path.exists() {
+        return Ok(path);
+    }
+    // По одному: образцы короткие, а Piper занимает процессор.
+    static ONE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let _permit = ONE.acquire().await.map_err(|e| e.to_string())?;
+    if path.exists() {
+        return Ok(path);
+    }
+    let work = dir.join(format!("work-{id}"));
+    tokio::fs::create_dir_all(&work).await.map_err(|e| e.to_string())?;
+    let res = make_lines(&[(0, sample_text(id).to_string())], id, &work, "say.wav").await;
+    let res = match res {
+        Ok(p) => tokio::fs::rename(&p, &path).await.map(|_| path.clone()).map_err(|e| e.to_string()),
+        Err(e) => Err(e),
+    };
+    let _ = tokio::fs::remove_dir_all(&work).await;
+    res
 }
 
 /// Аргументы ffmpeg: видео копируется, голос поверх приглушённого оригинала.
@@ -314,6 +427,24 @@ pub fn mix_args() -> Vec<String> {
         .iter()
         .map(|s| s.to_string())
         .collect()
+}
+
+#[cfg(test)]
+mod voice_tests {
+    use super::*;
+
+    #[test]
+    fn voices_are_unique_and_named() {
+        for (i, a) in VOICES.iter().enumerate() {
+            assert!(VOICES[i + 1..].iter().all(|b| b.id != a.id), "{}", a.id);
+            assert!(a.id.starts_with("kk_") || a.id.starts_with("ru_"));
+        }
+        // Старые названия голосов остаются: ими уже пользуются сохранённые проекты.
+        for id in ["kk_f", "kk_m", "ru_f", "ru_m"] {
+            assert!(known(id));
+        }
+        assert_eq!(pitch_filter(22050, 1.32), "asetrate=29106,aresample=22050,atempo=0.7576");
+    }
 }
 
 #[cfg(test)]
