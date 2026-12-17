@@ -46,7 +46,6 @@ ru: {
     voHint: 'Напишите текст и выберите, с какой секунды ролика он прозвучит. Можно нажать на дорожку голоса на шкале — реплика встанет в это место.',
     voAdd: '＋ Добавить текст', voPh: 'Текст, который прочитает голос', voAt: 'С секунды', voListen: '▶ Послушать',
     voNone: 'Озвучка не установлена на сервере.',
-    vKk_f: 'Қазақша, женский', vKk_m: 'Қазақша, мужской', vRu_f: 'Русский, женский', vRu_m: 'Русский, мужской',
     where: 'фрагмент {0}, {1}', afterEnd: 'после конца ролика: не прозвучит',
     snTitle: '🎵 Звуки и музыка',
     snHint: 'Загрузите свой звук или музыку (mp3, m4a, wav или видео) и выберите, с какой секунды он зазвучит. Можно нажать на дорожку звуков на шкале.',
@@ -106,7 +105,6 @@ kk: {
     voHint: 'Мәтінді жазып, ол роликтің қай секундынан естілетінін таңдаңыз. Шкаладағы дауыс жолағын басуға болады — сөз сол жерге қойылады.',
     voAdd: '＋ Мәтін қосу', voPh: 'Дауыс оқитын мәтін', voAt: 'Секундтан', voListen: '▶ Тыңдау',
     voNone: 'Серверде дыбыстау орнатылмаған.',
-    vKk_f: 'Қазақша, әйел', vKk_m: 'Қазақша, ер', vRu_f: 'Орысша, әйел', vRu_m: 'Орысша, ер',
     where: '{0}-үзінді, {1}', afterEnd: 'ролик біткен соң: естілмейді',
     snTitle: '🎵 Дыбыстар мен музыка',
     snHint: 'Өз дыбысыңызды не музыкаңызды жүктеңіз (mp3, m4a, wav немесе бейне) және ол қай секундтан басталатынын таңдаңыз. Шкаладағы дыбыс жолағын басуға болады.',
@@ -166,7 +164,6 @@ en: {
     voHint: 'Type the text and choose the second of the video where it is spoken. You can also tap the voice track on the timeline to add a line there.',
     voAdd: '＋ Add text', voPh: 'Text for the voice to read', voAt: 'At second', voListen: '▶ Listen',
     voNone: 'Voice-over is not installed on the server.',
-    vKk_f: 'Kazakh, female', vKk_m: 'Kazakh, male', vRu_f: 'Russian, female', vRu_m: 'Russian, male',
     where: 'piece {0}, {1}', afterEnd: 'after the end: will not be heard',
     snTitle: '🎵 Sounds and music',
     snHint: 'Upload your own sound or music (mp3, m4a, wav or a video) and choose when it starts. You can also tap the sound track on the timeline.',
@@ -318,8 +315,8 @@ const Montage = (() => {
     function voicesHtml() {
         const avail = (PLAN && PLAN.dub) || [];
         const sum = total();
-        const opts = v => ['kk_f', 'kk_m', 'ru_f', 'ru_m'].map(id => '<option value="' + id + '"' + (id === v ? ' selected' : '') + (avail.includes(id) ? '' : ' disabled') + '>' +
-            esc(mt('v' + id[0].toUpperCase() + id.slice(1))) + '</option>').join('');
+        // Все голоса, по языкам: казахские и русские.
+        const opts = v => voiceOptions(avail.includes(v) ? avail : avail.concat(v), '', v);
         const rows = S.voices.map((v, k) =>
             '<li class="mt-line" data-vid="' + v.id + '"><b class="mt-n">' + (k + 1) + '</b><div class="mt-lbody">' +
                 '<textarea class="mt-text" rows="2" maxlength="600" placeholder="' + esc(mt('voPh')) + '">' + esc(v.text) + '</textarea>' +
@@ -727,7 +724,8 @@ const Montage = (() => {
     }
     let sayAudio = null;
     async function say(v, btn) {
-        if (!v.text.trim()) return;
+        // Текста ещё нет: даём послушать сам голос.
+        if (!v.text.trim()) { playVoice(v.voice); return; }
         btn.disabled = true;
         try {
             const res = await fetch('/montage/say', { method: 'POST', headers: planHeaders({ 'Content-Type': 'application/json' }), body: JSON.stringify({ text: v.text, voice: v.voice }) });

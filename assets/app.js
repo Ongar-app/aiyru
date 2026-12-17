@@ -459,6 +459,33 @@ function subsLang(tracks) {
     const tr = tracks[Number($('sub-track').value)];
     return ($('sub-tl').value || (tr && tr.lang) || '').toLowerCase().split('-')[0];
 }
+// ---------- голоса озвучки ----------
+// kk_f2 → «Женский 2», ru_child → «Детский». Порядок голосов — как прислал сервер.
+function voiceName(id) {
+    const kind = id.split('_')[1] || '';
+    const m = /^(f|m)(\d*)$/.exec(kind);
+    if (m) return t(m[1] === 'f' ? 'voF' : 'voM', m[2] || '1');
+    return t(kind === 'child' ? 'voChild' : 'voDeep');
+}
+// Пункты списка голосов; lang — только этот язык, иначе все с подписями языков.
+function voiceOptions(voices, lang, selected, crown) {
+    const opt = id => '<option value="' + id + '"' + (id === selected ? ' selected' : '') + '>' + esc(voiceName(id)) + (crown || '') + '</option>';
+    const own = voices.filter(v => v.startsWith(lang + '_'));
+    if (own.length) return own.map(opt).join('');
+    return ['kk', 'ru'].map(l => {
+        const list = voices.filter(v => v.startsWith(l + '_'));
+        return list.length ? '<optgroup label="' + esc(t(l === 'kk' ? 'voKk' : 'voRu')) + '">' + list.map(opt).join('') + '</optgroup>' : '';
+    }).join('');
+}
+// Образец голоса: одна и та же короткая фраза, чтобы сравнить голоса.
+let voiceAudio = null;
+function playVoice(id) {
+    if (!id) return;
+    if (voiceAudio) voiceAudio.pause();
+    voiceAudio = new Audio('/voices/sample?voice=' + encodeURIComponent(id));
+    voiceAudio.play().catch(() => {});
+}
+
 // «Вшить в видео» и «Озвучить» в панели субтитров YouTube.
 function wireBurn() {
     const box = $('subs-box');
@@ -467,15 +494,23 @@ function wireBurn() {
     const voices = (PLAN && PLAN.dub) || [];
     box.querySelector('.options').insertAdjacentHTML('beforeend', '<label class="sub-burn"><input type="checkbox" id="sub-burn"> 🔥 ' +
         esc(t('subBurn')) + crown + '</label>' +
-        (voices.length ? '<label class="sub-burn">🗣 <select id="sub-dub"><option value="">' + esc(t('dubNone')) + '</option>' +
-            '<option value="f">' + esc(t('dubF')) + crown + '</option><option value="m">' + esc(t('dubM')) + crown + '</option></select></label>' : ''));
+        (voices.length ? '<label class="sub-burn">🗣 <select id="sub-dub"></select></label>' +
+            '<button type="button" class="btn btn-plain vo-listen" id="sub-listen" hidden title="' + esc(t('voListen')) + '">▶ ' + esc(t('voListen')) + '</button>' : ''));
     const dubSel = $('sub-dub');
+    // Голоса под язык субтитров: перевод на казахский — казахские голоса, на русский — русские.
+    const fillDub = keep => {
+        if (!dubSel) return;
+        dubSel.innerHTML = '<option value="">' + esc(t('dubNone')) + '</option>' + voiceOptions(voices, subsLang(box.tracks), keep, crown);
+        if (keep && dubSel.value !== keep) dubSel.value = '';
+        $('sub-listen').hidden = !dubSel.value;
+    };
+    fillDub('');
     if (burn && box.tracks[burn.idx] && box.tracks[burn.idx].url === burn.url) {
         $('sub-track').value = String(burn.idx);
         $('sub-track').onchange && $('sub-track').onchange();
         $('sub-tl').value = burn.tlang || '';
         $('sub-burn').checked = !!burn.burn;
-        if (dubSel && burn.dub) dubSel.value = burn.dub.slice(-1);
+        fillDub(burn.dub || '');
     } else {
         burn = null;
     }
@@ -489,8 +524,8 @@ function wireBurn() {
         }
         let dub = null;
         if (wantDub) {
-            dub = subsLang(box.tracks) + '_' + dubSel.value;
-            if (!voices.includes(dub)) {
+            dub = dubSel.value;
+            if (!dub.startsWith(subsLang(box.tracks) + '_')) {
                 dub = null;
                 dubSel.value = '';
                 $('sub-msg').textContent = t('dubLang');
@@ -504,8 +539,11 @@ function wireBurn() {
         if (burn && $('sub-msg')) $('sub-msg').textContent = t(dub ? 'dubOn' : 'subBurnOn');
     };
     ['sub-burn', 'sub-dub', 'sub-track', 'sub-tl'].forEach(id => $(id) && $(id).addEventListener('change', () => {
+        if (id === 'sub-track' || id === 'sub-tl') fillDub(dubSel && dubSel.value);
         if (id === 'sub-burn' || id === 'sub-dub' || burn) update();
+        if (dubSel) $('sub-listen').hidden = !dubSel.value;
     }));
+    if (dubSel) $('sub-listen').addEventListener('click', () => playVoice(dubSel.value));
 }
 
 // ---------- оферта: без согласия скачать нельзя ----------

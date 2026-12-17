@@ -93,6 +93,7 @@ async fn main() {
         .route("/montage/frame", get(routes::montage::frame_handler))
         .route("/montage/say", post(routes::montage::say_handler))
         .route("/files/media", get(routes::files::media_handler))
+        .route("/voices/sample", get(routes::dub::sample_handler))
         .route("/montage", get(routes::page_handler))
         .route("/offer", get(routes::page_handler))
         .route("/rightholders", get(routes::page_handler))
