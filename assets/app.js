@@ -363,6 +363,9 @@ $('edit-segs').addEventListener('click', e => {
 // Что выбрано в «Обрезка и формат». null — ничего (или нет Премиума, или ошибка во времени).
 function currentEdit(formatOnly) {
     const format = $('edit-format').value;
+    // У звука нет картинки: поворот к нему не относится.
+    const audio = $('form').querySelector('input[name=mode]:checked').value === 'audio' || (format && format !== 'compress');
+    const rotate = (!audio && $('edit-rotate').value) || null;
     const ranges = formatOnly ? [] : [[$('edit-start'), $('edit-end')]]
         .concat(segRows().map(r => [r.querySelector('.seg-start'), r.querySelector('.seg-end')]))
         .map(([a, b]) => ({ start: parseClock(a.value), end: parseClock(b.value) }))
@@ -370,13 +373,13 @@ function currentEdit(formatOnly) {
     let note = '';
     if (ranges.some(r => Number.isNaN(r.start) || Number.isNaN(r.end))) note = t('editBadTime');
     else if (ranges.some(r => r.start !== null && r.end !== null && r.end <= r.start)) note = t('editOrder');
-    else if ((ranges.some(r => r.start || r.end) || format) && PLAN && !PLAN.premium) note = t('editPremium');
+    else if ((ranges.some(r => r.start || r.end) || format || rotate) && PLAN && !PLAN.premium) note = t('editPremium');
     if (!formatOnly) $('edit-note').textContent = note;
     const cut = ranges.filter(r => r.start || r.end).map(r => ({ start: r.start || null, end: r.end || null }));
-    if (note || !(cut.length || format)) return null;
+    if (note || !(cut.length || format || rotate)) return null;
     // Несколько фрагментов — монтаж, один — обычная обрезка.
-    if (cut.length > 1) return { start: null, end: null, segments: cut, format: format || null };
-    return { start: cut[0] ? cut[0].start : null, end: cut[0] ? cut[0].end : null, format: format || null };
+    if (cut.length > 1) return { start: null, end: null, segments: cut, format: format || null, rotate };
+    return { start: cut[0] ? cut[0].start : null, end: cut[0] ? cut[0].end : null, format: format || null, rotate };
 }
 function editedName(name, edit) {
     const ext = edit.format && edit.format.startsWith('mp3') ? 'mp3' : edit.format === 'm4a' ? 'm4a' : null;

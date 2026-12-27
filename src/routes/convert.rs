@@ -1,6 +1,7 @@
 //! Обработка готового файла перед отдачей (Премиум): вырезать фрагмент
 //! или несколько фрагментов и склеить их (простой монтаж),
-//! перевести в mp3/m4a, сжать видео под WhatsApp и Telegram.
+//! перевести в mp3/m4a, сжать видео под WhatsApp и Telegram,
+//! повернуть перевёрнутую картинку или отразить её зеркально.
 //!
 //! Работает над файлом, который уже скачало и склеило задание /merge,
 //! в той же временной папке, поэтому на сервере ничего не задерживается.
@@ -37,6 +38,20 @@ pub struct Edit {
     /// Если задан, `start` и `end` не используются.
     #[serde(default)]
     pub segments: Option<Vec<Segment>>,
+    /// Поворот картинки: "180", "cw" (вправо), "ccw" (влево), "mirror" (зеркально) или пусто.
+    #[serde(default)]
+    pub rotate: Option<String>,
+}
+
+/// Фильтр ffmpeg для поворота. None: такого поворота нет.
+fn rotate_filter(rotate: &str) -> Option<&'static str> {
+    match rotate {
+        "180" => Some("hflip,vflip"),
+        "cw" => Some("transpose=clock"),
+        "ccw" => Some("transpose=cclock"),
+        "mirror" => Some("hflip"),
+        _ => None,
+    }
 }
 
 /// Что получится после обработки.
@@ -98,10 +113,14 @@ impl Edit {
                 return Err("Неизвестный формат.");
             }
         }
-        if start.is_none() && end.is_none() && format.is_none() && segments.is_none() {
+        let rotate = self.rotate.filter(|r| !r.is_empty());
+        if rotate.as_deref().map_or(false, |r| rotate_filter(r).is_none()) {
+            return Err("Неизвестный поворот.");
+        }
+        if start.is_none() && end.is_none() && format.is_none() && segments.is_none() && rotate.is_none() {
             return Ok(None);
         }
-        Ok(Some(Edit { start, end, format, segments }))
+        Ok(Some(Edit { start, end, format, segments, rotate }))
     }
 
     pub fn output(&self, audio_only: bool) -> Output {
@@ -133,9 +152,22 @@ impl Edit {
             Some("compress") => (None, &["-c:a", "aac", "-b:a", "96k"]),
             // Только фрагмент: перекодируем, чтобы он начинался точно с выбранной секунды.
             _ if audio_only => (None, &["-c:a", "aac", "-b:a", "192k"]),
+            // Только поворот: видео остаётся целиком, поэтому сжимаем чуть сильнее, чтобы длинная запись не разрослась.
+            _ if self.start.is_none() && self.end.is_none() && self.segments.is_none() => (
+                None,
+                &["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+                  "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart"],
+            ),
             _ => (None, &["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
                           "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"]),
         }
+    }
+
+    /// Фильтры картинки: сначала поворот, потом масштаб (он считается уже от повёрнутого кадра).
+    fn video_filter(&self, scale: Option<&str>) -> Option<String> {
+        let rotate = self.rotate.as_deref().and_then(rotate_filter);
+        let filters: Vec<&str> = rotate.into_iter().chain(scale).collect();
+        (!filters.is_empty()).then(|| filters.join(","))
     }
 
     /// Аргументы ffmpeg после входного файла.
@@ -148,8 +180,8 @@ impl Edit {
             a.push("-vn".into());
         }
         let (vf, codecs) = self.codecs(audio_only);
-        if let Some(vf) = vf {
-            a.extend(["-vf".into(), vf.into()]);
+        if let Some(vf) = self.video_filter(vf).filter(|_| !self.output(audio_only).audio_only) {
+            a.extend(["-vf".into(), vf]);
         }
         a.extend(codecs.iter().map(|x| x.to_string()));
         a
@@ -172,7 +204,8 @@ impl Edit {
         let video = !self.output(audio_only).audio_only;
         let audio = has_audio || !video;
         let (vf, codecs) = self.codecs(audio_only);
-        a.extend(["-filter_complex".into(), concat_graph(segments.len(), video, audio, vf).into()]);
+        let vf = self.video_filter(vf);
+        a.extend(["-filter_complex".into(), concat_graph(segments.len(), video, audio, vf.as_deref()).into()]);
         if video {
             a.extend(["-map".into(), "[v]".into()]);
         }
@@ -270,7 +303,7 @@ mod tests {
     use super::*;
 
     fn e(start: Option<f64>, end: Option<f64>, format: Option<&str>) -> Edit {
-        Edit { start, end, format: format.map(str::to_string), segments: None }
+        Edit { start, end, format: format.map(str::to_string), segments: None, rotate: None }
     }
 
     fn seg(start: f64, end: f64) -> Segment {
@@ -325,6 +358,71 @@ mod tests {
         assert_eq!(e(Some(1.0), None, None).output(true).ext, "m4a");
         assert_eq!(rename("Песня.mp4", "mp3"), "Песня.mp3");
         assert_eq!(rename("noext", "mp4"), "noext.mp4");
+    }
+
+    fn turn(rotate: &str, edit: Edit) -> Edit {
+        Edit { rotate: Some(rotate.into()), ..edit }
+    }
+
+    #[test]
+    fn rotates() {
+        assert_eq!(turn("", e(None, None, None)).validated(), Ok(None));
+        assert!(turn("45", e(None, None, None)).validated().is_err());
+        assert!(turn("180", e(None, None, None)).validated().unwrap().is_some());
+        let args = turn("cw", e(None, None, Some("compress"))).args(false).join(" ");
+        assert!(args.contains("-vf transpose=clock,scale=-2:'min(720,ih)'"), "{args}");
+        // У звука картинки нет, поворачивать нечего.
+        assert!(!turn("180", e(None, None, Some("mp3_128"))).args(false).contains(&"-vf".to_string()));
+        assert!(!turn("180", e(None, None, None)).args(true).contains(&"-vf".to_string()));
+    }
+
+    /// Первый кадр в серых точках 16×16.
+    fn frame(path: &Path) -> Vec<u8> {
+        std::process::Command::new(crate::routes::merge::ffmpeg_path())
+            .args(["-loglevel", "error", "-i"])
+            .arg(path)
+            .args(["-frames:v", "1", "-vf", "scale=16:16,format=gray", "-f", "rawvideo", "-"])
+            .output()
+            .unwrap()
+            .stdout
+    }
+
+    /// Светлый левый верхний угол должен оказаться там, куда его повернули.
+    #[tokio::test]
+    async fn turns_picture_with_ffmpeg() {
+        if !crate::routes::merge::ffmpeg_available().await {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("aiyru-turn-{}", nanoid::nanoid!(6)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let src = dir.join("in.mp4");
+        let made = std::process::Command::new(crate::routes::merge::ffmpeg_path())
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i",
+                   "color=black:size=160x120:rate=10:duration=2,drawbox=x=0:y=0:w=80:h=60:color=white:t=fill", "-c:v", "libx264"])
+            .arg(&src)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if made {
+            let two = montage(vec![seg(0.0, 1.0), seg(1.0, 2.0)], None);
+            // (поворот, где светлый угол: x, y)
+            for (edit, x, y) in [
+                (turn("180", e(None, None, None)), 12, 12),
+                (turn("cw", e(None, None, None)), 12, 4),
+                (turn("ccw", e(None, None, None)), 4, 12),
+                (turn("mirror", e(None, None, None)), 12, 4),
+                (turn("180", two), 12, 12),
+            ] {
+                let dst = dir.join("out.mp4");
+                run(&src, &dst, &edit, false, Arc::new(AtomicU64::new(0))).await.unwrap();
+                let f = frame(&dst);
+                assert_eq!(f.len(), 256);
+                for (cx, cy) in [(4, 4), (12, 4), (4, 12), (12, 12)] {
+                    assert_eq!(f[cy * 16 + cx] > 128, (cx, cy) == (x, y), "{edit:?} угол {cx},{cy}");
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Настоящий ffmpeg: проверяется, только если он установлен.
