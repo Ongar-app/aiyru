@@ -1036,6 +1036,10 @@ function serviceOf(link) {
     const li = document.querySelector('ul.services li[data-id="' + hit[1] + '"]');
     return li ? li.firstChild.textContent.trim() : '';
 }
+// «D:\видео.mp4», «\\сервер\папка», «file:///…»: файл на диске, а не ссылка. Сам браузер его не откроет.
+function isDiskPath(text) {
+    return /^["']?(?:[a-z]:(?:[\\/]|$)|\\\\|file:\/\/)/i.test(String(text || '').trim());
+}
 // Первая ссылка из текста: приложения при «Поделиться» часто присылают «Название https://…».
 function linkFrom(text) {
     return linksFrom(text)[0] || '';
@@ -1073,14 +1077,21 @@ function syncUrl() {
     const v = urlInput.value.trim();
     // Свой файл загружен, а ссылки нет: работаем с файлом.
     const own = !!localFile && v === '';
+    const disk = isDiskPath(v);
     urlInput.required = !own;
     urlClear.classList.toggle('on', v !== '' || own);
     $('paste').hidden = v !== '' || !(navigator.clipboard && navigator.clipboard.readText);
-    $('opts').hidden = v === '' && !own;
+    $('opts').hidden = (v === '' && !own) || disk;
     $('try').hidden = v !== '' || own;
-    $('up-row').hidden = v !== '';
+    $('up-row').hidden = v !== '' && !disk;
     $('up-hint').textContent = t('upHint', Math.round(uploadMax() / 1048576));
     $('go').classList.toggle('off', v === '' && !own);
+    if (disk) {
+        $('found').className = 'found warn';
+        $('found').textContent = t('upPath');
+        if (!btn.disabled) drawGo();
+        return;
+    }
     const many = linksFrom(v).length;
     const svc = v && many < 2 ? serviceOf(linkFrom(v) || v) : null;
     $('found').className = 'found' + (svc === '' ? ' warn' : '');
@@ -1257,6 +1268,8 @@ form.addEventListener('submit', async (e) => {
         return;
     }
     if (!url) { lastRender = null; show('error', esc(t('err')['error.api.link.missing'])); return; }
+    // Введён путь на диске: сразу открываем выбор файла.
+    if (isDiskPath(url)) { $('file-in').click(); return; }
     const mode = form.querySelector('input[name=mode]:checked').value;
     // Несколько ссылок: список с галочками, скачивание по очереди.
     const many = linksFrom(url);

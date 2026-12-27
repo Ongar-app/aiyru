@@ -5,7 +5,8 @@
 //!
 //! Загруженный файл дальше называется ссылкой `file:<id>`: её понимают склейка
 //! (/merge/start), обрезка, эффекты, текст из видео и монтаж. Файл хранится во
-//! временной папке и удаляется сам через UPLOAD_TTL.
+//! временной папке и удаляется сам через UPLOAD_TTL. Записи камер и другие видео,
+//! которые браузер не проигрывает из-за упаковки, при загрузке становятся обычным MP4.
 
 use axum::{
     extract::Query,
@@ -30,6 +31,8 @@ const UPLOAD_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const MEDIA_CHUNK: u64 = 4 * 1024 * 1024;
 /// Сколько ждать сведений о файле от ffmpeg.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(40);
+/// Сколько ждать переупаковки в MP4.
+const REPACK_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 fn env_mb(name: &str, default: u64) -> u64 {
     std::env::var(name).ok().and_then(|v| v.trim().parse().ok()).filter(|v| *v > 0).unwrap_or(default) * 1024 * 1024
@@ -124,6 +127,27 @@ pub struct Probe {
     /// Есть картинка (обложка песни не считается).
     pub video: bool,
     pub audio: bool,
+    /// Упаковка, как её называет ffmpeg: «mpeg», «avi», «mov,mp4,…».
+    pub format: String,
+    /// Первые дорожки: «h264», «aac»; пусто, если дорожки нет.
+    pub v_codec: String,
+    pub a_codec: String,
+}
+
+/// Упаковки, которые браузер не открывает, хотя сама картинка ему знакома.
+const REPACK_FORMATS: [&str; 8] = ["mpeg", "mpegts", "avi", "flv", "asf", "h264", "hevc", "dhav"];
+
+impl Probe {
+    /// Достаточно переложить картинку в MP4 без пережатия, чтобы браузер её показал?
+    fn needs_repack(&self) -> bool {
+        let phone_sound = ["pcm_alaw", "pcm_mulaw", "adpcm_", "amr_", "g72"].iter().any(|c| self.a_codec.starts_with(c));
+        matches!(self.v_codec.as_str(), "h264" | "hevc") && (REPACK_FORMATS.contains(&self.format.as_str()) || phone_sound)
+    }
+}
+
+/// «  Stream #0:0[0x1e1]: Video: h264 (High), …» → «h264»
+fn codec_of(line: &str, kind: &str) -> String {
+    line.split(kind).nth(1).unwrap_or("").trim_start().chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect()
 }
 
 /// Разбирает то, что ffmpeg пишет о файле.
@@ -134,12 +158,19 @@ pub fn parse_probe(err: &str) -> Option<Probe> {
     let mut p = Probe::default();
     for line in err.lines().filter(|l| l.trim_start().starts_with("Stream #")) {
         if line.contains("Video:") && !line.contains("attached pic") {
+            if !p.video {
+                p.v_codec = codec_of(line, "Video:");
+            }
             p.video = true;
         }
         if line.contains("Audio:") {
+            if !p.audio {
+                p.a_codec = codec_of(line, "Audio:");
+            }
             p.audio = true;
         }
     }
+    p.format = err.split("Input #0, ").nth(1).and_then(|r| r.split(", from").next()).unwrap_or("").to_string();
     p.duration = err.split("Duration: ").nth(1).and_then(|rest| {
         let hms = rest.split(',').next()?.trim();
         let mut parts = hms.split(':');
@@ -160,6 +191,45 @@ async fn probe(path: &Path) -> Option<Probe> {
         .kill_on_drop(true);
     let out = tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await.ok()?.ok()?;
     parse_probe(&String::from_utf8_lossy(&out.stderr))
+}
+
+/// Перекладывает видео в MP4: картинка без пережатия, звук в AAC. Не вышло: файл остаётся как был.
+async fn repack(path: &Path, p: &Probe) -> Option<Probe> {
+    if p.format == "mpeg" {
+        let file = path.to_path_buf();
+        match tokio::task::spawn_blocking(move || super::camera::repair(&file)).await {
+            Ok(Ok(0)) => {}
+            Ok(Ok(n)) => tracing::info!("files: запись камеры, исправлено меток: {n}"),
+            e => tracing::warn!("files: не удалось исправить запись камеры: {e:?}"),
+        }
+    }
+    let out = path.with_extension("mp4");
+    let mut cmd = tokio::process::Command::new(ffmpeg_path());
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y", "-fflags", "+genpts", "-i"]).arg(path)
+        .args(["-map", "0:v:0", "-map", "0:a:0?", "-c:v", "copy"]);
+    if p.v_codec == "hevc" {
+        // С этой меткой H.265 понимают Safari и Edge.
+        cmd.args(["-tag:v", "hvc1"]);
+    }
+    cmd.args(["-c:a", "aac", "-aac_coder", "fast", "-b:a", "128k", "-af", "aresample=async=1", "-movflags", "+faststart", "-f", "mp4"])
+        .arg(&out)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true);
+    let ok = matches!(tokio::time::timeout(REPACK_TIMEOUT, cmd.status()).await, Ok(Ok(s)) if s.success());
+    let fresh = if ok { probe(&out).await.filter(|n| n.video && (n.audio || !p.audio)) } else { None };
+    if fresh.is_none() || tokio::fs::rename(&out, path).await.is_err() {
+        tracing::warn!("files: не удалось переложить {} в MP4", p.format);
+        let _ = tokio::fs::remove_file(&out).await;
+        return None;
+    }
+    fresh
+}
+
+/// «запись.avi» → «запись.mp4»
+fn mp4_name(name: &str) -> String {
+    let base = name.rsplit_once('.').map_or(name, |(b, _)| b);
+    format!("{base}.mp4")
 }
 
 fn bad(code: StatusCode, msg: &str) -> Response {
@@ -208,13 +278,20 @@ pub async fn upload_handler(Query(q): Query<HashMap<String, String>>, headers: H
     if got == 0 {
         return bad(StatusCode::BAD_REQUEST, "Файл пустой.");
     }
-    let Some(p) = probe(&path).await else {
+    let Some(mut p) = probe(&path).await else {
         return bad(StatusCode::BAD_REQUEST, "Это не видео и не звук.");
     };
     if !p.video && !p.audio {
         return bad(StatusCode::BAD_REQUEST, "Это не видео и не звук.");
     }
-    let name = clean_name(q.get("name").map(String::as_str).unwrap_or(""));
+    let mut name = clean_name(q.get("name").map(String::as_str).unwrap_or(""));
+    if p.needs_repack() {
+        if let Some(fresh) = repack(&path, &p).await {
+            p = fresh;
+            name = mp4_name(&name);
+            got = tokio::fs::metadata(&path).await.map(|m| m.len()).unwrap_or(got);
+        }
+    }
     tracing::info!("files[{id}]: загружен файл {} МБ, видео: {}, звук: {}", mb(got), p.video, p.audio);
     uploads().lock().unwrap().insert(id.clone(), Upload { dir: guard, name: name.clone(), size: got, video: p.video, created: Instant::now() });
     Json(json!({
@@ -325,10 +402,21 @@ mod tests {
 
     #[test]
     fn reads_probe() {
-        let err = "Input #0, mov,mp4\n  Duration: 00:01:02.50, start: 0\n  Stream #0:0: Video: h264\n  Stream #0:1: Audio: aac\n";
-        assert_eq!(parse_probe(err), Some(Probe { duration: Some(62.5), video: true, audio: true }));
+        let err = "Input #0, mov,mp4, from 'a.mp4':\n  Duration: 00:01:02.50, start: 0\n  Stream #0:0: Video: h264\n  Stream #0:1: Audio: aac\n";
+        assert_eq!(parse_probe(err), Some(Probe {
+            duration: Some(62.5), video: true, audio: true,
+            format: "mov,mp4".into(), v_codec: "h264".into(), a_codec: "aac".into(),
+        }));
+        assert!(!parse_probe(err).unwrap().needs_repack());
+        let cam = "Input #0, mpeg, from 'a.mp4':\n  Stream #0:0[0x1e1]: Video: h264 (High), yuv420p\n  Stream #0:1[0x1c0]: Audio: pcm_alaw, 8000 Hz\n";
+        assert!(parse_probe(cam).unwrap().needs_repack());
+        // Старый MPEG-2 с DVD без пережатия в MP4 не поможет.
+        assert!(!parse_probe(&cam.replace("h264", "mpeg2video")).unwrap().needs_repack());
+        assert_eq!(mp4_name("cam.1.avi"), "cam.1.mp4");
         let song = "  Duration: 00:03:00.00,\n  Stream #0:0: Audio: mp3\n  Stream #0:1: Video: mjpeg (attached pic)\n";
-        assert_eq!(parse_probe(song), Some(Probe { duration: Some(180.0), video: false, audio: true }));
+        assert_eq!(parse_probe(song), Some(Probe {
+            duration: Some(180.0), video: false, audio: true, a_codec: "mp3".into(), v_codec: String::new(), format: String::new(),
+        }));
         assert_eq!(parse_probe("Invalid data found"), None);
     }
 

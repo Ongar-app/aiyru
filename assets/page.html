@@ -546,7 +546,7 @@
         /* Своё видео с телефона или компьютера: вход наравне со ссылкой. */
         .up-row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px 12px; margin-top: 12px; }
         .up-row[hidden] { display: none; }
-        .up-btn { cursor: pointer; font-weight: 700; }
+        .btn.up-btn { cursor: pointer; font-weight: 700; background: var(--field-bg); }
         .up-or { color: var(--muted); font-size: 14px; }
         .up-hint { color: var(--muted); font-size: 13px; width: 100%; text-align: center; }
         .form-card.drag { outline: 3px dashed var(--violet-l); outline-offset: 4px; }
@@ -755,7 +755,7 @@
                                     <div class="found" id="found"></div>
                                     <div class="up-row" id="up-row">
                                         <span class="up-or" data-i18n="upOr"></span>
-                                        <label class="btn btn-plain up-btn"><input type="file" id="file-in" accept="video/*,audio/*,.mkv,.mov" hidden>📁 <span data-i18n="upBtn"></span></label>
+                                        <label class="btn btn-plain up-btn"><input type="file" id="file-in" accept="video/*,audio/*,.mkv,.mov,.avi,.mpg,.ts,.mts,.m2ts,.vob,.flv,.dav,.264,.265" hidden>📁 <span data-i18n="upBtn"></span></label>
                                         <span class="up-hint" id="up-hint"></span>
                                     </div>
                                     <div class="opts" id="opts" hidden>

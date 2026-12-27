@@ -17,6 +17,7 @@ mod source;
 pub mod files;
 pub mod merge;
 pub mod montage;
+mod camera;
 mod convert;
 mod effects;
 pub mod dub;
