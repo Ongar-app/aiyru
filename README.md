@@ -29,7 +29,9 @@ git clone https://github.com/Ongar-app/aiyru.git ~/aiyru && bash ~/aiyru/deploy/
 The script installs ffmpeg, Rust and Caddy, builds Aiyru, writes `~/aiyru/.env`,
 starts the `aiyru` systemd service behind Caddy with automatic https and opens
 ports 80/443 in iptables. Without an argument the site gets the free address
-`<ip-with-dashes>.sslip.io`; pass your own domain as the first argument instead.
+`<ip-with-dashes>.sslip.io`; pass your own domain (with an A record pointing to
+the server) as the first argument instead. The domain is remembered for later
+runs, and the free address keeps working next to it.
 Run the same script again to update. Cloud firewalls (Oracle Security List)
 must allow TCP 80 and 443 too.
 
