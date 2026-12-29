@@ -4,6 +4,10 @@
 #   bash ~/aiyru/deploy/install.sh                 # адрес вида 92-6-101-98.sslip.io
 #   bash ~/aiyru/deploy/install.sh aiyru.kz        # свой домен (A-запись на IP сервера)
 #
+# Свой домен достаточно указать один раз: дальше скрипт берёт его из ~/aiyru/.env.
+# Адрес sslip.io при этом тоже остаётся рабочим: на него установлены приложения на телефонах,
+# а «Медиатека» и история хранятся в браузере отдельно для каждого адреса.
+#
 # Скрипт можно запускать повторно: он обновит код, пересоберёт программу и перезапустит её.
 # Файл ~/aiyru/.env создаётся один раз и потом не меняется (кроме адреса API_URL).
 set -euo pipefail
@@ -23,14 +27,35 @@ USER_NAME="$(id -un)"
 
 step() { printf '\n\033[1;32m==> %s\033[0m\n' "$*"; }
 
+PUBLIC_IP="$(curl -4 -fsS -m 15 https://api.ipify.org || true)"
+if [ -z "$PUBLIC_IP" ]; then
+  echo "Не удалось узнать внешний IP сервера. Ничего не изменено, запустите ещё раз." >&2
+  exit 1
+fi
+FREE_DOMAIN="$(echo "$PUBLIC_IP" | tr . -).sslip.io"
+
 DOMAIN="${1:-}"
-if [ -z "$DOMAIN" ]; then
-  PUBLIC_IP="$(curl -4 -fsS https://api.ipify.org || true)"
-  if [ -z "$PUBLIC_IP" ]; then
-    echo "Не удалось узнать внешний IP. Укажите домен: bash install.sh ваш-домен" >&2
-    exit 1
+if [ -z "$DOMAIN" ] && [ -f "$APP_DIR/.env" ]; then
+  DOMAIN="$(sed -n 's#^API_URL=https://\([A-Za-z0-9.-]*\).*#\1#p' "$APP_DIR/.env" | head -1)"
+fi
+DOMAIN="${DOMAIN:-$FREE_DOMAIN}"
+if ! [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]]; then
+  echo "Укажите только имя сайта, без https:// и косой черты: bash install.sh aiyru.kz" >&2
+  exit 1
+fi
+
+SITES="$DOMAIN"
+if [ "$DOMAIN" != "$FREE_DOMAIN" ]; then
+  SITES="$DOMAIN, $FREE_DOMAIN"
+  # Без записи DNS сертификат не выдадут. Уже подключённый домен не проверяем: DNS может сбоить.
+  if ! sudo grep -qF "$SITES {" /etc/caddy/Caddyfile 2>/dev/null; then
+    GOT="$(curl -fsS -m 15 "https://dns.google/resolve?name=$DOMAIN&type=A" | grep -o '"data": *"[0-9.]*"' | grep -o '[0-9][0-9.]*' | tr '\n' ' ' || true)"
+    if [ "${GOT% }" != "$PUBLIC_IP" ]; then
+      echo "Запись DNS для $DOMAIN ещё не указывает на $PUBLIC_IP (сейчас: ${GOT:-записи нет})." >&2
+      echo "Ничего не изменено. Добавьте A-запись, подождите и запустите ещё раз." >&2
+      exit 1
+    fi
   fi
-  DOMAIN="$(echo "$PUBLIC_IP" | tr . -).sslip.io"
 fi
 echo "Адрес сайта: https://$DOMAIN"
 
@@ -152,8 +177,6 @@ ANTHROPIC_MODEL=
 # YOUTUBE_PROXY=http://127.0.0.1:8086
 ENV
   chmod 600 "$APP_DIR/.env"
-else
-  sed -i "s#^API_URL=.*#API_URL=https://$DOMAIN#" "$APP_DIR/.env"
 fi
 touch "$APP_DIR/blocked-links.txt"
 
@@ -178,8 +201,10 @@ UNIT
 # Другие сайты этого сервера (например, Qulyp) лежат в /etc/caddy/sites/*.caddy:
 # общий Caddyfile переписывается, но всегда подключает их.
 sudo mkdir -p /etc/caddy/sites
+CADDY_OLD="$(mktemp)"
+sudo cat /etc/caddy/Caddyfile >"$CADDY_OLD" 2>/dev/null || true
 sudo tee /etc/caddy/Caddyfile >/dev/null <<CADDY
-$DOMAIN {
+$SITES {
 	reverse_proxy 127.0.0.1:$PORT {
 		flush_interval -1
 	}
@@ -187,6 +212,17 @@ $DOMAIN {
 
 import /etc/caddy/sites/*.caddy
 CADDY
+# Caddy общий для всех сайтов сервера: при ошибке возвращаем прежнюю настройку.
+if ! CADDY_ERR="$(sudo caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile 2>&1)"; then
+  sudo tee /etc/caddy/Caddyfile <"$CADDY_OLD" >/dev/null
+  rm -f "$CADDY_OLD"
+  echo "Новая настройка Caddy не прошла проверку, прежняя возвращена. Пришлите этот текст:" >&2
+  printf '%s\n' "$CADDY_ERR" | tail -5 >&2
+  exit 1
+fi
+rm -f "$CADDY_OLD"
+# Адрес запоминаем только после проверки: следующий запуск возьмёт его отсюда.
+sed -i "s#^API_URL=.*#API_URL=https://$DOMAIN#" "$APP_DIR/.env"
 
 sudo systemctl daemon-reload
 sudo systemctl enable aiyru >/dev/null 2>&1
@@ -213,6 +249,10 @@ sleep 2
 if curl -fsS -o /dev/null "http://127.0.0.1:$PORT/"; then
   echo
   echo "Готово. Aiyru работает: https://$DOMAIN"
+  if [ "$DOMAIN" != "$FREE_DOMAIN" ]; then
+    echo "Прежний адрес тоже работает: https://$FREE_DOMAIN"
+    echo "Сертификат для нового адреса может готовиться пару минут."
+  fi
   echo "Если сайт не открывается, проверьте, что в Oracle открыты порты 80 и 443 (Security List)."
   if ! grep -q '^YOUTUBE_PROXY=' "$APP_DIR/.env"; then
     echo "Если YouTube пишет «запрос от робота», включите WARP: bash ~/aiyru/deploy/warp.sh"
