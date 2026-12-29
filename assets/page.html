@@ -213,6 +213,8 @@
         .topnav a { padding: 8px 15px; border-radius: 999px; font-size: 14.5px; font-weight: 500; color: var(--muted); text-decoration: none; white-space: nowrap; }
         .topnav a:hover { color: var(--ink); }
         .topnav a.on { background: var(--ink); color: var(--bg); }
+        /* На узком окне пункты меню плотнее, а руководство остаётся в боковой панели и внизу страницы. */
+        @media (max-width: 1010px) { .topnav a { padding: 8px 10px; font-size: 14px; } .topnav a[data-nav="guide"] { display: none; } }
         .hdr-item { display: flex; align-items: center; gap: 8px; white-space: nowrap; font-size: 14px; color: var(--muted); }
         .hdr-item[hidden] { display: none; }
         .hdr-sep { display: none; }
@@ -557,6 +559,7 @@
         .terms button { border: 0; background: none; padding: 0; font: inherit; color: var(--violet-l); text-decoration: underline; cursor: pointer; }
         .try { margin-top: 12px; font-size: 14.5px; color: var(--muted); text-align: center; }
         .try button { border: 0; background: none; padding: 0; font: inherit; font-weight: 700; color: var(--violet-l); cursor: pointer; }
+        .try a { font-weight: 700; text-decoration: none; }
         .try[hidden] { display: none; }
         .svc { margin-top: 20px; font-size: 13.5px; color: var(--muted); }
         .svc-row { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
@@ -590,6 +593,23 @@
         .prem-code { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
         .prem-code input { flex: 1 1 240px; padding: 12px 14px; font-size: 16px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--field); color: var(--ink); letter-spacing: .04em; }
         .crown { color: var(--peach); font-size: 13px; font-weight: 700; }
+        /* руководство: список задач и шаги */
+        .g-toc { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 8px; }
+        .g-toc a { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--field-solid); color: var(--ink); font-weight: 600; font-size: 15px; line-height: 1.3; text-decoration: none; }
+        .g-toc a:hover { border-color: var(--violet-l); }
+        #g-toc, .g-sec { scroll-margin-top: 84px; }
+        .g-sec > h2 { margin-top: 0; font-size: 21px; }
+        .g-sec h3 { font-size: 16px; margin: 16px 0 4px; }
+        .g-btn { font-weight: 700; padding: 1px 7px; border-radius: 8px; background: color-mix(in srgb, var(--violet) 13%, transparent); overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+        .doc .g-steps { list-style: none; counter-reset: g; padding: 0; margin: 12px 0; }
+        .g-steps li { counter-increment: g; position: relative; padding: 2px 0 2px 42px; margin-bottom: 10px; min-height: 30px; }
+        .g-steps li::before { content: counter(g); position: absolute; left: 0; top: 0; width: 29px; height: 29px; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; background: var(--violet-l); font-weight: 700; font-size: 14px; }
+        [data-theme="skydeep"] .g-steps li::before, [data-theme="aurora"] .g-steps li::before { color: #14142B; }
+        .doc .g-notes { margin: 12px 0 0; padding: 12px 14px 12px 32px; border-radius: 14px; background: var(--glass); font-size: 15px; }
+        .g-notes li + li { margin-top: 6px; }
+        .g-foot { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
+        .g-foot .btn { text-decoration: none; padding: 9px 15px; font-size: 15px; }
+        .g-top { margin-left: auto; font-size: 14px; text-decoration: none; }
         .back { display: inline-block; margin-bottom: 14px; text-decoration: none; color: var(--muted); }
         .back:hover { color: var(--ink); }
         .view[hidden] { display: none; }
@@ -675,6 +695,7 @@
                 <a href="/library" data-nav="library" data-i18n="navLibrary"></a>
                 <a href="/montage" data-nav="montage" data-i18n="navMontage"></a>
                 <a href="/premium" data-nav="premium" data-i18n="navPremium"></a>
+                <a href="/guide" data-nav="guide" data-i18n="navGuide"></a>
             </nav>
             <div class="hdr-item wx" id="wx" hidden></div>
             <div class="hdr-sep" id="wx-sep" hidden></div>
@@ -714,6 +735,7 @@
                     <a href="/offer" data-nav="offer" data-i18n="navOffer"></a>
                     <a href="/library" data-nav="library" data-i18n="navLibrary"></a>
                     <a href="/montage" data-nav="montage" data-i18n="navMontage"></a>
+                    <a href="/guide" data-nav="guide" data-i18n="navGuide"></a>
                     <a href="/premium" data-nav="premium" data-i18n="navPremium"></a>
                     <a href="/rightholders" data-nav="rights" data-i18n="navRights"></a>
                     <a class="src-link" href="https://github.com/Ongar-app/aiyru" target="_blank" rel="noopener" data-i18n="navSource"></a>
@@ -875,6 +897,7 @@
                                     <button id="go" class="btn btn-main go-big off" type="submit"><span id="go-text" data-i18n="download"></span></button>
                                     <p class="terms" id="offer-note"><span data-i18n="termsPre"></span> <button type="button" id="offer-btn" data-i18n="termsLink"></button></p>
                                     <p class="try" id="try"><span data-i18n="tryPre"></span> <button type="button" id="try-btn" data-i18n="tryLink"></button></p>
+                                    <p class="try"><span data-i18n="guidePre"></span> <a href="/guide" data-nav="guide" data-i18n="guideLink"></a></p>
                                 </form>
                             </div>
                             <div class="svc"><span data-i18n="worksWith"></span><div class="svc-row" id="svc-row"></div></div>
@@ -943,7 +966,13 @@
                     <div class="card" id="rights-page"></div>
                 </section>
 
+                <section class="view doc" id="view-guide" hidden>
+                    <a class="back" href="/" data-nav="home" data-i18n="back"></a>
+                    <div id="guide-page"></div>
+                </section>
+
                 <footer>
+                    <a href="/guide" data-nav="guide" data-i18n="navGuide"></a>
                     <a href="/offer" data-nav="offer" data-i18n="navOffer"></a>
                     <a href="/premium" data-nav="premium" data-i18n="navPremium"></a>
                     <a href="/rightholders" data-nav="rights" data-i18n="navRights"></a>
@@ -989,5 +1018,6 @@
     <script>{{APP_JS}}</script>
     <script>{{LIBRARY_JS}}</script>
     <script>{{MONTAGE_JS}}</script>
+    <script>{{GUIDE_JS}}</script>
 </body>
 </html>
