@@ -99,6 +99,7 @@ async fn main() {
         .route("/rightholders", get(routes::page_handler))
         .route("/premium", get(routes::page_handler))
         .route("/library", get(routes::page_handler))
+        .route("/guide", get(routes::page_handler))
         .route("/plan", get(routes::plan_handler))
         .route("/playlist", post(routes::playlist_handler))
         .route("/subtitles", get(routes::subtitles::handler))

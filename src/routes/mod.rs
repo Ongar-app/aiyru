@@ -108,7 +108,7 @@ async fn playlist_response(url: &str, user_plan: &plan::Plan) -> serde_json::Val
     }
 }
 
-// GET /offer, /rightholders, /premium — та же страница, открытая на нужном разделе.
+// GET /offer, /rightholders, /premium, /guide — та же страница, открытая на нужном разделе.
 pub async fn page_handler(state: State<Arc<AppState>>) -> Response {
     let mut headers = HeaderMap::new();
     headers.insert(header::ACCEPT, header::HeaderValue::from_static("text/html"));

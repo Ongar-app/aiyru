@@ -78,6 +78,7 @@ function applyLang() {
     drawPlan();
     if (!$('view-library').hidden) drawLibrary();
     if (typeof Montage !== 'undefined') Montage.draw();
+    if (typeof Guide !== 'undefined') Guide.draw();
     Player.draw();
     $('ios-steps').innerHTML = t('iosSteps').replace('{SHARE}', SHARE_ICON);
     // Перерисовываем результат на новом языке, если не идёт скачивание.
@@ -193,13 +194,14 @@ $('hdr-theme').addEventListener('click', () => setSide(true));
 drawTheme();
 
 // ---------- разделы: главная, оферта, правообладателям ----------
-const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders', premium: '/premium', library: '/library', montage: '/montage' };
+const VIEWS = { home: '/', offer: '/offer', rights: '/rightholders', premium: '/premium', library: '/library', montage: '/montage', guide: '/guide' };
 function viewFromPath() {
     if (location.pathname.startsWith('/offer')) return 'offer';
     if (location.pathname.startsWith('/premium')) return 'premium';
     if (location.pathname.startsWith('/library')) return 'library';
     if (location.pathname.startsWith('/montage')) return 'montage';
     if (location.pathname.startsWith('/rightholders')) return 'rights';
+    if (location.pathname.startsWith('/guide')) return 'guide';
     return 'home';
 }
 function showView(v) {
@@ -212,6 +214,7 @@ function showView(v) {
     document.querySelectorAll('.side-nav a, .topnav a, .tabbar a').forEach(a => a.classList.toggle('on', a.dataset.nav === v));
     if (TG) TG.BackButton[v === 'home' ? 'hide' : 'show']();
     window.scrollTo(0, 0);
+    if (v === 'guide') { Guide.draw(); Guide.jump(); }
 }
 document.addEventListener('click', e => {
     const a = e.target.closest('a[data-nav]');
@@ -278,6 +281,8 @@ function drawPlan() {
     drawFx();
     // Монтаж рисуется раньше, чем приходит тариф: перерисовать, иначе висит «только в Премиуме».
     if (typeof Montage !== 'undefined' && !$('view-montage').hidden) Montage.draw();
+    // Руководство показывает только то, что включено на этом сервере.
+    if (typeof Guide !== 'undefined') Guide.draw();
 }
 function drawPremiumPage() {
     const box = $('premium-page');

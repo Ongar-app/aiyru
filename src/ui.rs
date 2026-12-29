@@ -9,6 +9,7 @@ const I18N_JS: &str = include_str!("../assets/i18n.js");
 const APP_JS: &str = include_str!("../assets/app.js");
 const LIBRARY_JS: &str = include_str!("../assets/library.js");
 const MONTAGE_JS: &str = include_str!("../assets/montage.js");
+const GUIDE_JS: &str = include_str!("../assets/guide.js");
 
 /// Вращающийся портал: светящееся ядро, вихрь и три орбиты с «планетами» цветов сервисов.
 /// Стоит дважды: в правой колонке на компьютере и в углу фона на телефоне.
@@ -66,6 +67,7 @@ pub fn get_html_interface(version: &str, api_url: &str, services: &[String], ffm
         .replace("{{APP_JS}}", APP_JS)
         .replace("{{LIBRARY_JS}}", LIBRARY_JS)
         .replace("{{MONTAGE_JS}}", MONTAGE_JS)
+        .replace("{{GUIDE_JS}}", GUIDE_JS)
 }
 
 #[cfg(test)]
